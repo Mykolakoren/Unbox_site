@@ -1605,6 +1605,14 @@ def read_bookings(
     return [enrich_booking_status(b) for b in bookings]
 
 
+# Потолок списка занятости. Он должен быть ВЫШЕ того, что физически помещается в
+# окно 60 дней: 4 кабинета UNBOX 99 × 13 часов (9–22) × 61 день = 3172 часовых
+# брони. Был 1000 без порядка: Postgres отдаёт такие строки в порядке вставки, и
+# за потолком первыми пропали бы самые новые брони — только что занятое время
+# выглядело бы свободным на всех экранах (28.11.2026; в списке было 570 строк).
+PUBLIC_BOOKINGS_CAP = 5000
+
+
 @router.get("/public", response_model=List[BookingPublicRead])
 @limiter.limit("60/minute")
 def read_public_bookings(
@@ -1620,7 +1628,10 @@ def read_public_bookings(
       streams the full booking history to the internet.
     * Window is capped to 60 days ahead — more than any real chessboard
       needs, but prevents `start_date=2020-01-01` style pulls.
-    * Result is capped to 1000 rows defensively.
+    * Result is ordered by date/time and capped to PUBLIC_BOOKINGS_CAP rows —
+      above what the 60-day window can physically hold, so nothing is cut
+      silently (if the cap is ever hit, the far end of the window goes and a
+      warning is logged).
     """
     # Default start_date = today. This is the big one — without it the query
     # used to return every booking ever created.
@@ -1646,10 +1657,17 @@ def read_public_bookings(
         .where(Booking.status.in_(("confirmed", "pending_approval")))  # type: ignore[attr-defined]
         .where(Booking.date >= s_date)
         .where(Booking.date <= e_date)
-        .limit(1000)
+        # 28.11.2026: порядок обязателен — без него за потолком пропадают самые
+        # новые брони (та же ошибка была у админского списка, см. read_bookings).
+        .order_by(Booking.date, Booking.start_time, Booking.id)
+        .limit(PUBLIC_BOOKINGS_CAP)
     )
 
     bookings = session.exec(query).all()
+    if len(bookings) >= PUBLIC_BOOKINGS_CAP:
+        logger.warning(
+            "public bookings: достигнут потолок %s строк — дальние дни окна обрезаны", PUBLIC_BOOKINGS_CAP,
+        )
     return [enrich_booking_status(b) for b in bookings]
 
 
