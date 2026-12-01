@@ -4,10 +4,7 @@ import { useBookingStore } from '../store/bookingStore';
 import { useCrmStore } from '../store/crmStore';
 import { SubscriptionCard } from '../components/SubscriptionCard';
 import {
-    BadgeCheck, XCircle, Clock, Calendar as CalendarIcon, Key, Wifi, Repeat,
-    LayoutList, LayoutGrid, ChevronLeft, ChevronRight, X, RefreshCw, GripVertical,
-    User as UserIcon, Check, Pencil, Loader2, Plus, ArrowRight, ArrowLeft, AlertTriangle, RotateCcw, Bell,
-    Ticket, Gift, Wallet,
+    BadgeCheck, XCircle, Clock, Calendar as CalendarIcon, Key, Repeat, LayoutList, LayoutGrid, ChevronLeft, ChevronRight, X, RefreshCw, GripVertical, User as UserIcon, Check, Pencil, Loader2, Plus, ArrowRight, ArrowLeft, AlertTriangle, RotateCcw, Bell, Ticket, Gift, Wallet,
 } from 'lucide-react';
 import clsx from 'clsx';
 import { format, addDays, addMinutes, setHours, setMinutes, startOfToday, isBefore,
@@ -56,6 +53,12 @@ import { PAUSE_LIFT_NOTE, subscriptionHours } from '../utils/paymentPriority';
 import { ADMIN_ROLES } from '../utils/permissions';
 import { toastApiError } from '../utils/errors';
 import { isResourceOpenOn } from '../utils/locationDates';
+import { seriesExtendRequest } from '../utils/seriesExtendQuote';
+import { SeriesQuoteLine, useSeriesExtendQuote, roomLocation } from '../components/SeriesQuoteLine';
+import { SkipSheet } from './mobile/SkipSheet';
+import { bookingEntry } from './mobile/bookingView';
+import { locationMapUrl } from '../utils/mapLink';
+import { isBookingAdmin } from './mobile/crmAccess';
 
 /** «На пересдаче» — подтверждённая бронь, которую клиент выставил на
  *  пересдачу (флаг isReRentListed, не отдельный статус). Вид — как у
@@ -2668,6 +2671,27 @@ function SeriesView({
         return Array.from(m.entries()).sort(([, a], [, b]) => parseSort(a[0]) - parseSort(b[0]));
     }, [bookings]);
 
+    // «Пропустить» — неделю серии или отпуск (перенесено с телефона, 01.12.2026). Окно
+    // то же, что на телефоне: каждая бронь отменяется обычной отменой на сервере
+    // (те же правила и возврат), сообщение — одно итоговое.
+    const currentUser = useUserStore(s => s.currentUser);
+    const fetchBookings = useUserStore(s => s.fetchBookings);
+    const myBookings = useMemo(() => bookings.filter(b => !!currentUser
+        && (b.userId === currentUser.email || (b as { userUuid?: string }).userUuid === currentUser.id)), [bookings, currentUser]);
+    const [skipOpen, setSkipOpen] = useState(false);
+    const [skipAnchor, setSkipAnchor] = useState<BookingHistoryItem | null>(null);
+    const openSkip = (anchor: BookingHistoryItem | null) => { setSkipAnchor(anchor); setSkipOpen(true); };
+    const skipSheet = (
+        <SkipSheet
+            open={skipOpen}
+            onClose={() => setSkipOpen(false)}
+            bookings={myBookings}
+            anchor={skipAnchor}
+            canCancelLate={isBookingAdmin(currentUser)}
+            onDone={async () => { await fetchBookings(); await onSeriesChanged(); }}
+        />
+    );
+
     if (grouped.length === 0) {
         return (
             <div style={{ padding: '64px 16px', textAlign: 'center', color: GH.ink60 }}>
@@ -2681,6 +2705,13 @@ function SeriesView({
 
     return (
         <div style={{ padding: '16px' }}>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 12 }}>
+                <UiButton variant="secondary" size="touch" icon={<CalendarIcon size={16} aria-hidden="true" />}
+                          onClick={() => openSkip(null)}>
+                    Пропустить неделю / отпуск
+                </UiButton>
+            </div>
+            {skipSheet}
             {grouped.map(([groupId, items]) => {
                 const head = items[0];
                 const info = seriesInfoMap.get(groupId);
@@ -2707,6 +2738,11 @@ function SeriesView({
                             currentPattern={(info?.pattern as 'weekly' | 'biweekly' | 'monthly') || 'weekly'}
                             onChanged={onSeriesChanged}
                             onCancelSeries={() => onCancel(head.id)}
+                            onSkip={(() => {
+                                // Пропускать можно только будущее: нет будущей брони — нет и кнопки.
+                                const next = items.find(b => b.status === 'confirmed' && hoursUntilBookingStart(b) > 0);
+                                return next ? () => openSkip(next) : undefined;
+                            })()}
                         />
                         {items.slice(0, 6).map(b => (
                             <BookingCard
@@ -2733,12 +2769,14 @@ function SeriesView({
 
 // ─── Series controls: продлить (число / до даты, периодичность) + отменить ───
 function SeriesControls({
-    groupId, currentPattern, onChanged, onCancelSeries,
+    groupId, currentPattern, onChanged, onCancelSeries, onSkip,
 }: {
     groupId: string;
     currentPattern: 'weekly' | 'biweekly' | 'monthly';
     onChanged: () => void | Promise<void>;
     onCancelSeries: () => void;
+    /** «Пропустить…» — неделю или отпуск, серия остаётся (01.12.2026). */
+    onSkip?: () => void;
 }) {
     const [open, setOpen] = useState(false);
     const [pattern, setPattern] = useState<'weekly' | 'biweekly' | 'monthly'>(currentPattern);
@@ -2746,6 +2784,12 @@ function SeriesControls({
     const [count, setCount] = useState(4);
     const [until, setUntil] = useState('');
     const [busy, setBusy] = useState(false);
+    const allBookings = useUserStore(s => s.bookings);
+    const quoteReq = useMemo(
+        () => (open ? seriesExtendRequest(allBookings, groupId, mode === 'until' ? { pattern, untilDate: until } : { pattern, count }, roomLocation) : null),
+        [open, allBookings, groupId, mode, pattern, until, count],
+    );
+    const quote = useSeriesExtendQuote(quoteReq);
 
     const submit = async () => {
         if (mode === 'until' && !until) { toast.error('Укажите дату «до»'); return; }
@@ -2776,6 +2820,11 @@ function SeriesControls({
                 <button onClick={() => setOpen(true)} style={seriesBtnInk}>
                     + Продлить серию
                 </button>
+                {onSkip && (
+                    <button onClick={onSkip} style={seriesBtnGhost}>
+                        Пропустить…
+                    </button>
+                )}
                 <button onClick={onCancelSeries} style={seriesBtnGhost}>
                     Отменить серию
                 </button>
@@ -2822,6 +2871,7 @@ function SeriesControls({
                         onChange={e => setUntil(e.target.value)} style={seriesInput} />
                 )}
             </div>
+            <SeriesQuoteLine quote={quote} count={quoteReq?.occurrences ?? 0} />
             <div style={{ display: 'flex', gap: 8 }}>
                 <button onClick={submit} disabled={busy} style={{ ...seriesBtnInk, opacity: busy ? 0.6 : 1 }}>
                     {busy ? 'Добавляю…' : 'Добавить'}
@@ -2952,6 +3002,14 @@ function BookingCard({
         }
     };
     const extendN = parseInt(extendCount, 10);
+    const allBookings = useUserStore(s => s.bookings);
+    const cardQuoteReq = useMemo(
+        () => (extendOpen && booking.recurringGroupId
+            ? seriesExtendRequest(allBookings, booking.recurringGroupId, { count: extendN }, roomLocation)
+            : null),
+        [extendOpen, allBookings, booking.recurringGroupId, extendN],
+    );
+    const cardQuote = useSeriesExtendQuote(cardQuoteReq);
     const extendSheet = (
         <Sheet
             open={extendOpen}
@@ -2980,6 +3038,9 @@ function BookingCard({
                     onKeyDown={e => { if (e.key === 'Enter') submitExtend(); }}
                 />
             </Field>
+            <div style={{ marginTop: 12 }}>
+                <SeriesQuoteLine quote={cardQuote} count={cardQuoteReq?.occurrences ?? 0} />
+            </div>
         </Sheet>
     );
 
@@ -3037,6 +3098,8 @@ function BookingCard({
     };
 
     const isConfirmedUpcoming = booking.status === 'confirmed' && !isPast;
+    const entry = bookingEntry(booking);
+    const mapHref = locationMapUrl(LOCATIONS.find(l => l.id === (resource?.locationId || booking.locationId)));
 
     return (
         <article
@@ -3158,23 +3221,24 @@ function BookingCard({
                             </a>.
                         </p>
                     )}
-                    {/* Код двери и Wi-Fi — за сутки до встречи, когда они нужны. */}
-                    {isConfirmedUpcoming && !canMod && !booking.isReRentListed && (
-                        <div className="mt-3 flex flex-wrap gap-x-6 gap-y-1 text-small">
-                            <span className="inline-flex items-center gap-1.5 text-ink-60">
-                                <Key size={14} aria-hidden="true" /> Код двери
-                                <span className="num font-semibold text-ink">
-                                    {booking.locationId === 'unbox_uni' ? '7777#'
-                                        : booking.locationId === 'unbox_one' ? '0408#'
-                                        : booking.locationId === 'neo_school' ? '1122#'
-                                        : '—'}
-                                </span>
-                            </span>
-                            <span className="inline-flex items-center gap-1.5 text-ink-60">
-                                <Wifi size={14} aria-hidden="true" /> Wi-Fi
-                                <span className="num font-semibold text-ink">unboxyourself</span>
-                            </span>
-                        </div>
+                    {/* «Как войти» (01.12.2026, как на телефоне): путь от улицы до двери из
+                        данных центра. Раньше здесь стояли коды дверей и пароль Wi-Fi прямо
+                        в коде сайта — их видел любой, кто откроет код страницы. */}
+                    {isConfirmedUpcoming && entry.length > 0 && (
+                        <details className="mt-3 text-small">
+                            <summary className="inline-flex cursor-pointer items-center gap-1.5 font-medium text-ink">
+                                <Key size={14} aria-hidden="true" /> Как войти
+                            </summary>
+                            <ol className="mt-2 list-decimal space-y-1 pl-5 text-ink-80">
+                                {entry.map(line => <li key={line}>{line}</li>)}
+                            </ol>
+                            {mapHref && (
+                                <a href={mapHref} target="_blank" rel="noopener noreferrer"
+                                   className="mt-2 inline-block font-medium text-ink underline underline-offset-2">
+                                    Открыть на карте
+                                </a>
+                            )}
+                        </details>
                     )}
 
                     {(() => {

@@ -58,6 +58,11 @@ function GHSkeletonRows({ label }: { label: string }) {
 // раньше принимал Date | null, общий принимает str | Date | null —
 // сигнатура шире, рендеринг тот же.
 import { getSafeBookingDate } from '../../utils/bookingHelpers';
+import { seriesExtendRequest } from '../../utils/seriesExtendQuote';
+import { SeriesQuoteLine, useSeriesExtendQuote, roomLocation } from '../../components/SeriesQuoteLine';
+import { SkipSheet } from '../mobile/SkipSheet';
+import { isBookingAdmin } from '../mobile/crmAccess';
+import { hoursUntilBookingStart } from '../../utils/subscription';
 import { createSessionResolvingCalendar } from '../../utils/crmCalendarConflict';
 
 // Wave 1: даты в этом файле — через utils/format (formatDayMonth), статусы
@@ -1095,6 +1100,29 @@ function GHSeriesView({ loadingGroups, recurringGroups, confirmCancelGroupId, se
     const [exUntil, setExUntil] = useState('');
     const [exBusy, setExBusy] = useState(false);
     const { confirm } = useConfirmDialog();
+    // Цена до подтверждения и «Пропустить неделю / отпуск» — как на телефоне (01.12.2026).
+    const allBookings = useUserStore(s => s.bookings);
+    const currentUser = useUserStore(s => s.currentUser);
+    const fetchBookings = useUserStore(s => s.fetchBookings);
+    const quoteReq = useMemo(
+        () => (extendFor ? seriesExtendRequest(allBookings, extendFor,
+            exMode === 'until' ? { pattern: exPattern, untilDate: exUntil } : { pattern: exPattern, count: exCount }, roomLocation) : null),
+        [extendFor, allBookings, exMode, exPattern, exUntil, exCount],
+    );
+    const quote = useSeriesExtendQuote(quoteReq);
+    const myBookings = useMemo(() => allBookings.filter(b => !!currentUser
+        && (b.userId === currentUser.email || (b as { userUuid?: string }).userUuid === currentUser.id)), [allBookings, currentUser]);
+    const [skipOpen, setSkipOpen] = useState(false);
+    const [skipAnchor, setSkipAnchor] = useState<BookingHistoryItem | null>(null);
+    const openSkip = (groupId: string | null) => {
+        const next = groupId
+            ? myBookings
+                .filter(b => (b as { recurringGroupId?: string }).recurringGroupId === groupId && b.status === 'confirmed' && hoursUntilBookingStart(b) > 0)
+                .sort((a, z) => hoursUntilBookingStart(a) - hoursUntilBookingStart(z))[0] ?? null
+            : null;
+        setSkipAnchor(next);
+        setSkipOpen(true);
+    };
     // Отмена серии — общее окно подтверждения с числом броней вместо «Да / Нет» в строке.
     const askCancelSeries = async (g: any, resourceName: string) => {
         setConfirmCancelGroupId(g.recurringGroupId);
@@ -1138,11 +1166,24 @@ function GHSeriesView({ loadingGroups, recurringGroups, confirmCancelGroupId, se
     }
     return (
         <div style={{ marginTop: 24 }}>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 12 }}>
+                <Button variant="secondary" size="touch" onClick={() => openSkip(null)}>
+                    Пропустить неделю / отпуск
+                </Button>
+            </div>
+            <SkipSheet
+                open={skipOpen}
+                onClose={() => setSkipOpen(false)}
+                bookings={myBookings}
+                anchor={skipAnchor}
+                canCancelLate={isBookingAdmin(currentUser)}
+                onDone={async () => { await fetchBookings(); await reloadGroups(); }}
+            />
             {/* Table header — Клиент column shows who the series was booked
                 for (looked up via crmClientId). Without it the user couldn't
                 tell which series belongs to which client at a glance. */}
             <div style={{
-                display: 'grid', gridTemplateColumns: '1fr 1fr 130px 70px 70px 90px 110px 160px',
+                display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr) 120px 70px 50px 90px 100px 290px',
                 padding: '8px 0', borderBottom: ghHairline,
             }}>
                 {['Кабинет', 'Клиент', 'Повтор', 'Осталось', 'Всего', 'Следующая', 'Последняя', ''].map(h => (
@@ -1157,7 +1198,7 @@ function GHSeriesView({ loadingGroups, recurringGroups, confirmCancelGroupId, se
                 return (
                     <div key={g.recurringGroupId}
                         style={{
-                            display: 'grid', gridTemplateColumns: '1fr 1fr 130px 70px 70px 90px 110px 160px',
+                            display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr) 120px 70px 50px 90px 100px 290px',
                             alignItems: 'center', padding: '14px 0', borderBottom: ghHairline, transition: 'background 120ms',
                         }}
                         onMouseEnter={e => (e.currentTarget.style.background = GH.ink5)}
@@ -1184,11 +1225,17 @@ function GHSeriesView({ loadingGroups, recurringGroups, confirmCancelGroupId, se
                             {g.lastDate ? formatDayMonth(g.lastDate, { withYear: 'auto' }) : '—'}
                         </div>
                         <div>
-                            <div style={{ display: 'flex', gap: 6 }}>
+                            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
                                 <button onClick={() => { setExtendFor(g.recurringGroupId); setExPattern((g.pattern as any) || 'weekly'); }}
                                     disabled={isCancelling}
                                     style={{ fontFamily: GH_MONO, fontSize: 12, letterSpacing: '0.06em', textTransform: 'uppercase' as const, padding: '5px 10px', background: GH.ink, color: GH.paper, border: 'none', cursor: 'pointer' }}>
                                     Продлить
+                                </button>
+                                <button onClick={() => openSkip(g.recurringGroupId)}
+                                    disabled={isCancelling || !(Number(g.futureCount) > 0)}
+                                    title="Пропустить неделю или несколько — серия останется"
+                                    style={{ fontFamily: GH_MONO, fontSize: 12, letterSpacing: '0.06em', textTransform: 'uppercase' as const, padding: '5px 10px', background: 'transparent', border: `1px solid ${GH.ink10}`, color: GH.ink80, cursor: 'pointer' }}>
+                                    Пропустить
                                 </button>
                                 <button onClick={() => askCancelSeries(g, resource?.name || g.resourceId)}
                                     disabled={isConfirming || isCancelling}
@@ -1236,6 +1283,9 @@ function GHSeriesView({ loadingGroups, recurringGroups, confirmCancelGroupId, se
                             ) : (
                                 <input type="date" value={exUntil} aria-label="До какой даты продлить" min={new Date().toISOString().slice(0, 10)} onChange={e => setExUntil(e.target.value)} className="ui-input" style={inp} />
                             )}
+                            <div style={{ marginTop: 12 }}>
+                                <SeriesQuoteLine quote={quote} count={quoteReq?.occurrences ?? 0} />
+                            </div>
                         </div>
                     </Sheet>
                 );

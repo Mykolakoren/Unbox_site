@@ -152,6 +152,15 @@ export function DashboardOverview() {
                                     <div className="mt-1 text-small text-ink-60">{nextLoc.address}, Батуми</div>
                                 )}
                                 <div className="mt-3 text-small text-ink-80">{paymentLine(next.b, next.start)}</div>
+                                {/* «Как войти» (01.12.2026, как на телефоне): путь от улицы до двери. */}
+                                {(nextLoc?.entry?.length ?? 0) > 0 && (
+                                    <details className="mt-3 text-small">
+                                        <summary className="cursor-pointer font-medium text-ink">Как войти</summary>
+                                        <ol className="mt-2 list-decimal space-y-1 pl-5 text-ink-80">
+                                            {nextLoc!.entry!.map(line => <li key={line}>{line}</li>)}
+                                        </ol>
+                                    </details>
+                                )}
                                 <div className="mt-5 flex flex-wrap gap-2">
                                     {nextLoc?.address && (
                                         <a
