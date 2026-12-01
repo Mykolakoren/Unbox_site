@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { formatChargeAt } from '../../utils/chargeTime';
 import { useNavigate } from 'react-router-dom';
-import { MapPin, Wallet, CalendarClock, CalendarPlus, DoorOpen, Plus, AlertTriangle, Repeat, BellOff, Users, ArrowUpRight, MessageCircle, Scissors, BookOpen, UserRound, Info } from 'lucide-react';
+import { MapPin, Wallet, CalendarClock, CalendarPlus, CalendarOff, DoorOpen, Plus, AlertTriangle, Repeat, BellOff, Users, ArrowUpRight, MessageCircle, Scissors, BookOpen, UserRound, Info } from 'lucide-react';
 import { toast } from 'sonner';
 import { bookingsApi } from '../../api/bookings';
 import { TrimBookingModal } from '../../components/TrimBookingModal';
@@ -28,11 +28,12 @@ import { hoursUntilBookingStart, lateRescheduleLabel, lateRescheduleLeft } from 
 import { bookingCalendarEvent, bookingEndDate, bookingEntry, bookingPlace, bookingStartDate, bookingTimeRange, mapsUrl } from './bookingView';
 import { addToCalendar, calendarHint } from '../../utils/calendar';
 import { dismissSeriesEnd, restoreSeriesEnd } from './seriesEnd';
+import { SkipSheet } from './SkipSheet';
 import { cancellationReasonText, cancelledRefund, reRentCaption, reRentConfirmBody, reRentToast, RE_RENT_TOO_EARLY_HINT } from './refundText';
 import { calculatePrice } from '../../utils/pricing';
 import { fmtHours, subscriptionHours } from '../../utils/paymentPriority';
 import { resourceKind } from '../../utils/subscriptionHours';
-import { format as fmtDate } from 'date-fns';
+import { addDays, format as fmtDate } from 'date-fns';
 
 const ADMIN_TG_URL = 'https://t.me/UnboxCenter';
 /** «Серия по вторникам в 17:00» — день недели для заголовка шторки серии. */
@@ -58,7 +59,7 @@ const SERIES_WEEKDAY = ['по воскресеньям', 'по понедель�
  * 09.11 (владелец): «Пересдать» — только меньше чем за сутки до начала. Больше
  * суток — на месте кнопки подсказка «отмените бронь, деньги вернутся полностью».
  */
-export function BookingDetailSheet({ booking, onClose, initialMode = 'view', focusSeries = false }: {
+export function BookingDetailSheet({ booking, onClose, initialMode = 'view', focusSeries = false, autoExtend = false }: {
     booking: BookingHistoryItem;
     onClose: () => void;
     /** Свайп «Отменить» в «Моих бронях» открывает сразу подтверждение (ревью №15). */
@@ -66,6 +67,9 @@ export function BookingDetailSheet({ booking, onClose, initialMode = 'view', foc
     /** Открыли со строки «Серия заканчивается» на «Сегодня» — сразу подводим
      *  к действиям серии (они внизу длинной шторки), 28.11. */
     focusSeries?: boolean;
+    /** Пришли по ссылке бота «бронь заканчивается — продлить?»: сразу спрашиваем
+     *  про 30 минут (с ценой и подтверждением), если бронь ещё идёт. */
+    autoExtend?: boolean;
 }) {
     const { fetchBookings, currentUser, bookings } = useUserStore();
     const navigate = useNavigate();
@@ -78,6 +82,14 @@ export function BookingDetailSheet({ booking, onClose, initialMode = 'view', foc
     const [extendOpen, setExtendOpen] = useState(false);
     const [extendCount, setExtendCount] = useState('4');
     const [extendError, setExtendError] = useState<string | null>(null);
+    // Сколько будет стоить продление — до подтверждения (шаг 3, 30.11): раньше сумму
+    // человек узнавал только из сообщения после.
+    const [seriesQuoteText, setSeriesQuoteText] = useState<string | null>(null);
+    const [seriesQuoteState, setSeriesQuoteState] = useState<'idle' | 'loading' | 'ready' | 'failed'>('idle');
+    // «Пропустить» — неделю серии или отпуск одной шторкой.
+    const [skipOpen, setSkipOpen] = useState(false);
+    // Пропустили саму открытую бронь — шторку с её (уже старыми) данными закрываем.
+    const anchorSkipped = useRef(false);
 
     // Поле «CRM-клиент» — только тем, у кого есть Psy-CRM (G4-14): клиент
     // видел «Привязать CRM-клиента» и не понимал, что это.
@@ -209,6 +221,17 @@ export function BookingDetailSheet({ booking, onClose, initialMode = 'view', foc
         if (ok) await doExtend();
     }
 
+    // Ссылка бота: вопрос про продление задаём один раз и только пока бронь идёт
+    // (после её конца сервер продлить не даст — тогда просто показываем бронь).
+    const askedExtend = useRef(false);
+    useEffect(() => {
+        if (!autoExtend || askedExtend.current) return;
+        askedExtend.current = true;
+        if (isActive && booking.status === 'confirmed') void askExtend();
+        else if (isPast) toast.info('Бронь уже закончилась — продлить её нельзя.');
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [autoExtend]);
+
     async function doExtend() {
         setBusy('extend');
         try {
@@ -280,6 +303,67 @@ export function BookingDetailSheet({ booking, onClose, initialMode = 'view', foc
         setExtendError(null);
         setExtendOpen(true);
     }
+
+    // Примерка продления на сервере (та же, что у новой серии на оформлении): чем
+    // и сколько спишется за добавленные брони. Свободность дат она не проверяет —
+    // занятые даты назовёт само продление.
+    const extendN = parseInt(extendCount, 10);
+    useEffect(() => {
+        const groupId = (booking as any).recurringGroupId as string | undefined;
+        if (!extendOpen || !groupId || !Number.isFinite(extendN) || extendN <= 0 || extendN > 52) {
+            setSeriesQuoteState('idle');
+            return;
+        }
+        // Зеркало сервера (extend_recurring_series, ревизия 01.12): шаг и точка
+        // отсчёта — по ВСЕМ броням серии, включая отменённые и прошедшие; образец
+        // (кабинет, время, формат) — последняя неотменённая. Раньше примерка брала
+        // только «confirmed»: после пропуска хвоста серии она считала с другой
+        // недели, чем настоящее продление, и цена в подсказке могла не сойтись.
+        const all = bookings
+            .filter(b => (b as any).recurringGroupId === groupId && !!b.userId)
+            .map(b => ({ b, at: bookingStartDate(b) }))
+            .filter((x): x is { b: BookingHistoryItem; at: Date } => !!x.at)
+            .sort((a, z) => a.at.getTime() - z.at.getTime());
+        const tail = all[all.length - 1];
+        if (!tail) { setSeriesQuoteState('idle'); return; }
+        const last = [...all].reverse().find(x => x.b.status === 'confirmed' || x.b.status === 'completed') ?? tail;
+        const prev = all[all.length - 2];
+        const gapDays = prev ? Math.round((tail.at.getTime() - prev.at.getTime()) / 86400000) : 7;
+        const pattern = gapDays <= 8 ? 'weekly' as const : gapDays <= 16 ? 'biweekly' as const : 'monthly' as const;
+        const stepDays = pattern === 'monthly' ? 28 : pattern === 'biweekly' ? 14 : 7;
+        const place0 = bookingPlace(last.b);
+        // «Бонусом» сервер серию не продлевает — решает сам: бонус → абонемент → баланс.
+        const pay = String(last.b.paymentMethod ?? 'balance');
+        // Админ продлевает чужую серию — цену считаем для её хозяина, а не для админа.
+        const ownerUuid = (last.b as { userUuid?: string }).userUuid;
+        let cancelled = false;
+        setSeriesQuoteState('loading');
+        const t = setTimeout(() => {
+            bookingsApi.quoteRecurringBooking({
+                resourceId: String(last.b.resourceId),
+                locationId: String(place0.resource?.locationId ?? (last.b as any).locationId ?? ''),
+                startTime: String(last.b.startTime),
+                duration: last.b.duration ?? 60,
+                format: String(last.b.format ?? 'individual'),
+                paymentMethod: pay === 'bonus' ? 'balance' : pay,
+                firstDate: fmtDate(addDays(tail.at, stepDays), 'yyyy-MM-dd'),
+                occurrences: extendN,
+                pattern,
+                ...(ownerUuid && currentUser && ownerUuid !== currentUser.id ? { targetUserId: ownerUuid } : {}),
+            }).then(q => {
+                if (cancelled) return;
+                const parts = [
+                    (q.totalBonusHours ?? 0) > 0 ? `${fmtHours(q.totalBonusHours ?? 0)} бонусов` : null,
+                    q.totalHours > 0 ? `${fmtHours(q.totalHours)} абонемента` : null,
+                    q.totalMoney > 0 || (q.totalHours <= 0 && (q.totalBonusHours ?? 0) <= 0) ? `${formatGel(q.totalMoney)} с баланса` : null,
+                ].filter(Boolean).join(' + ');
+                setSeriesQuoteText(parts);
+                setSeriesQuoteState('ready');
+            }).catch(() => { if (!cancelled) setSeriesQuoteState('failed'); });
+        }, 350);
+        return () => { cancelled = true; clearTimeout(t); };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [extendOpen, extendN, (booking as any).recurringGroupId]);
 
     async function doExtendSeries() {
         const groupId = (booking as any).recurringGroupId;
@@ -698,6 +782,18 @@ export function BookingDetailSheet({ booking, onClose, initialMode = 'view', foc
                                 busy={busy === 'dismiss_series_reminder'}
                                 onClick={doDismissSeriesReminder}
                             />
+                            {/* Шаг 3 (30.11): неделя или отпуск — без отмены самой серии.
+                                У брони, которая уже идёт, строки нет: её саму пропустить
+                                нельзя, окно открылось бы пустым. Следующие недели —
+                                из «Сегодня» → «Пропустить / отпуск». */}
+                            {!isActive && (
+                                <ActionRow
+                                    icon={<CalendarOff size={20} />}
+                                    label="Пропустить…"
+                                    sub="Эту бронь или несколько недель — серия останется"
+                                    onClick={() => setSkipOpen(true)}
+                                />
+                            )}
                             {/* Серию с бронью меньше чем за сутки сервер клиенту не отменит. */}
                             {!lateForClient && (
                                 <>
@@ -783,7 +879,31 @@ export function BookingDetailSheet({ booking, onClose, initialMode = 'view', foc
                     onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void doExtendSeries(); } }}
                 />
             </FormField>
+            <p aria-live="polite" style={{ margin: '12px 0 0', fontSize: TEXT.small, color: COLOR.ink80, lineHeight: 1.45, minHeight: 40 }}>
+                {seriesQuoteState === 'loading' && 'Считаем стоимость…'}
+                {seriesQuoteState === 'ready' && seriesQuoteText && (
+                    <>
+                        За {extendN} {ruPlural(extendN, ['бронь', 'брони', 'броней'])}: <b className="num">{seriesQuoteText}</b>.{' '}
+                        <span style={{ color: COLOR.ink60 }}>Спишется не сейчас, а за сутки до каждой брони.</span>
+                    </>
+                )}
+                {seriesQuoteState === 'failed' && (
+                    <span style={{ color: COLOR.ink60 }}>Не удалось посчитать заранее — сумму покажем сразу после продления.</span>
+                )}
+            </p>
         </Sheet>
+        <SkipSheet
+            open={skipOpen}
+            onClose={() => { setSkipOpen(false); if (anchorSkipped.current) onClose(); }}
+            // Только свои брони: у публичных копий занятости владельца нет.
+            bookings={bookings.filter(b => !!currentUser && (b.userId === currentUser.email || (b as { userUuid?: string }).userUuid === currentUser.id))}
+            anchor={booking}
+            canCancelLate={isAdmin}
+            onDone={async ({ cancelledIds }) => {
+                if (cancelledIds.includes(booking.id)) anchorSkipped.current = true;
+                await fetchBookings();
+            }}
+        />
         {trimming && (
             <TrimBookingModal
                 booking={{

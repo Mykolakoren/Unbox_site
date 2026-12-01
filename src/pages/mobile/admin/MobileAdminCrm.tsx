@@ -97,7 +97,7 @@ export function MobileAdminCrm() {
             <MobilePageHeader
                 title="CRM-воронка"
                 subtitle="Только просмотр — стадии меняют на компьютере"
-                fallbackTo="/m/admin/dashboard"
+                fallbackTo="/m/admin/more"
             />
 
             <div style={{ padding: '0 16px' }}>

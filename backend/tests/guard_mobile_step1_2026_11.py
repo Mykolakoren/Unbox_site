@@ -77,9 +77,12 @@ def test_today_wallet_and_usual_slot():
 
 def test_series_end_row_respects_choice():
     today = _read("src/pages/mobile/MobileToday.tsx")
-    block = _block(today, "const endingSeries = useMemo(", "}, [sortedFuture, now]);")
-    assert "dismissedSeriesEnds()" in block and "dismissed.has(gid)" in block, \
+    # 30.11 (шаг 3): строки «серия заканчивается» стали частью блока «Моя неделя»
+    # (все серии человека); пометка «заканчивается» по-прежнему помнит «не продлевать».
+    block = _block(today, "const mySeries = useMemo(", "}, [sortedFuture, now]);")
+    assert "dismissedSeriesEnds()" in block and "!dismissed.has(gid)" in block, \
         "строка «Последняя бронь серии» не помнит «не продлевать»"
+    assert "14 * 24 * 3600 * 1000" in block, "серия перестала предупреждать за две недели до конца"
     assert "x.b.status !== 'confirmed'" in block, "в серию попали заявки на одобрении"
     helper = _read("src/pages/mobile/seriesEnd.ts")
     assert helper.count("try {") >= 3 and helper.count("catch") >= 3, \

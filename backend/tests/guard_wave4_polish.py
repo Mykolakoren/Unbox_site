@@ -172,8 +172,18 @@ def test_shared_access_helpers_used_by_layouts():
     assert "export function userCanAccessFinance(" in perms and "export function userCanAccessRights(" in perms
     lay = _code(ADMIN + "AdminLayout.tsx")
     assert "userCanAccessFinance(currentUser)" in lay and "userCanAccessRights(currentUser)" in lay
+    # 30.11 (шаг 5: общая навигация): «Права доступа» на телефоне — строка экрана «Ещё»
+    # (раньше — пункт шторки «Админка ▾» в оболочке). Правило то же: показывать её решает
+    # общий помощник userCanAccessRights, а не своё сравнение ролей.
+    more = _code(MADMIN + "MobileAdminMore.tsx")
+    assert "const canRights = userCanAccessRights(currentUser);" in more
+    rights = more[more.index("{canRights && ("):]
+    assert 'to="/m/admin/access-rights"' in rights[:rights.index(")}")], "«Права доступа» в «Ещё» видны без права"
+    assert more.count('to="/m/admin/access-rights"') == 1
+    assert ".role ===" not in more, "экран «Ещё» сравнивает роли сам, мимо общих помощников"
     mlay = _code(MADMIN + "MobileAdminLayout.tsx")
-    assert "canRights={userCanAccessRights(currentUser)}" in mlay
+    assert "'/m/admin/access-rights'" not in mlay and ".role ===" not in mlay, \
+        "оболочка админки снова сама решает, кому показывать «Права доступа»"
 
 
 # ── 3. ⌘K — только сотрудникам админки ───────────────────────────────────

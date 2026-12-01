@@ -71,11 +71,16 @@ def test_lists_on_list_row():
 # ── Шапки и главная кнопка (№6, №7, №13) ─────────────────────────────────
 
 def test_headers_and_primary_button():
+    # 30.11 (шаг 5: общая навигация): правило то же — корень вкладки с крупной шапкой,
+    # внутренний экран со «←». Поменялся состав: вкладок пять (Сегодня · Брони · Клиенты ·
+    # Касса · Ещё), поэтому корень — новый экран «Ещё» (MobileAdminMore), а «Заявки» и
+    # «Задачи» перестали быть вкладками и стали внутренними экранами под «Ещё».
     large = ("MobileAdminDashboard.tsx", "MobileAdminBookings.tsx", "MobileAdminUsers.tsx",
-             "MobileAdminInbox.tsx", "MobileAdminFinance.tsx", "MobileAdminTasks.tsx")
+             "MobileAdminFinance.tsx", "MobileAdminMore.tsx")
     inner = ("MobileAdminTeam.tsx", "MobileAdminSpecialists.tsx", "MobileAdminCabinets.tsx",
              "MobileAdminKB.tsx", "MobileAdminCrm.tsx", "MobileAdminWaitlist.tsx",
-             "MobileAdminAccessRights.tsx", "MobileAdminUserCard.tsx")
+             "MobileAdminAccessRights.tsx", "MobileAdminUserCard.tsx",
+             "MobileAdminInbox.tsx", "MobileAdminTasks.tsx")
     for name in large:
         code = _code(MA / name)
         assert "<MobilePageHeader" in code and 'variant="large"' in code, f"{name}: шапка раздела не общая крупная"
@@ -83,6 +88,11 @@ def test_headers_and_primary_button():
     for name in inner:
         code = _code(MA / name)
         assert "<MobilePageHeader" in code and "<h1" not in code, f"{name}: внутренний экран без общей шапки со «←»"
+        # 30.11: раньше проверялось только «шапка общая»; теперь и то, что она со «←»
+        # (крупная шапка корня раздела стрелки не показывает — с экрана не выйти назад).
+        assert 'variant="large"' not in code, f"{name}: внутренний экран с шапкой корня раздела — без «←»"
+    for name in ("MobileAdminInbox.tsx", "MobileAdminTasks.tsx"):
+        assert 'fallbackTo="/m/admin/more"' in _code(MA / name), f"{name}: «←» без истории ведёт не на «Ещё»"
     for name in ("MobileAdminTeam.tsx", "MobileAdminKB.tsx"):
         code = _read(MA / name)
         assert "Команда · {members.length}" not in code and "База знаний · {SECTIONS.length}" not in code, \
@@ -122,7 +132,17 @@ def test_no_ink_fills():
         assert not bad.search(_code(p)), f"{p.name}: заливка ink (в тёмной теме — белая плита)"
     lay = _code(MA / "MobileAdminLayout.tsx")
     assert "background: COLOR.paper" in lay, "фон админки снова card, а не бумага"
-    assert "themed('var(--color-panel)', 'var(--color-paper)')" in lay, "в тёмной теме шапка светлее страницы"
+    # 30.11 (шаг 5: общая навигация): шапка «Админка ▾» — общая полоса WorkspaceBar
+    # (одна на три оболочки). Правило то же: в тёмной теме она цвета страницы, не светлее;
+    # и своей шапки с другим фоном у оболочки админки нет.
+    bar = _code(ROOT / "src/pages/mobile/WorkspaceSwitcher.tsx")
+    assert "<WorkspaceBar" in lay and "var(--color-panel)" not in lay, "у админки снова своя шапка мимо общей полосы"
+    assert "background: themed('var(--color-panel)', 'var(--color-paper)')," in bar, "в тёмной теме шапка светлее страницы"
+    assert "borderBottom: themed('none', `1px solid ${COLOR.ink10}`)," in bar, "в тёмной теме шапка не отделена от страницы линией"
+    assert not bad.search(bar), "WorkspaceSwitcher.tsx: заливка ink (в тёмной теме — белая плита)"
+    assert "<NotificationsBell color={WORKSPACE_BAR_INK} />" in lay and \
+        "export const WORKSPACE_BAR_INK = themed(COLOR.onPanel, COLOR.ink);" in bar, \
+        "колокольчик на шапке не того цвета, что её текст (в тёмной теме не виден)"
     desk = _code(ROOT / "src/pages/admin/AdminLayout.tsx")
     assert "background: active ? GH.ink" not in desk and "background: active ? 'var(--color-accent-soft)'" in desk, \
         "в боковом меню компьютера выбранный пункт снова залит ink"

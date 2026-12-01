@@ -143,12 +143,28 @@ def test_tabs_and_switcher():
     assert tabs == ["/m/crm/today", "/m/crm/clients", "/m/crm/sessions", "/m/crm/finance", "/m/crm/notes"], \
         f"вкладки В4: Сегодня · Клиенты · Сессии · Финансы · Заметки, а не {tabs}"
     # 09.11 фаза 3 (общие файлы): строки переключателя — общий ListRow, своего switcherItem больше нет.
-    sw = _between(layout, "function SectionSwitcher", "function TabLink")
-    for to in ("'/m'", "'/m/crm/profile'", "'/m/crm/schedule'"):
-        assert to in sw, f"в «Psy-CRM ▾» нет {to}"
-    assert "...(isAdmin ? [{ to: '/m/admin'" in sw, "«Админка» должна показываться только по роли"
-    assert "isAdmin={isBookingAdmin(currentUser)}" in layout
-    assert "aria-current" in sw, "текущий раздел не отмечен"
+    # 30.11 (шаг 5: общая навигация): «Psy-CRM ▾» — общий WorkspaceBar (один на три оболочки,
+    # ../WorkspaceSwitcher.tsx). Правило то же: из шапки есть дорога в «Мой кабинет», в «Анкету»
+    # и «Часы приёма», «Админка» — только тем, кому она открыта, текущий раздел отмечен.
+    # Что откуда: разделы — workspaces.ts, пункты Psy-CRM — sectionItems оболочки.
+    assert '<WorkspaceBar\n                    current="crm"' in layout and "extraItems={sectionItems}" in layout, \
+        "переключатель «Psy-CRM ▾» пропал из шапки"
+    assert "function SectionSwitcher" not in layout, "у Psy-CRM снова своя шторка разделов"
+    items = _between(layout, "const sectionItems: WorkspaceExtraItem[] = [", "];")
+    for to in ("to: '/m/crm/profile'", "to: '/m/crm/schedule'"):
+        assert to in items, f"в «Psy-CRM ▾» нет {to}"
+    mobile = MCRM.parent
+    spaces = _strip_comments((mobile / "workspaces.ts").read_text(encoding="utf-8"))
+    assert "label: 'Мой кабинет'" in spaces and "to: '/m' }" in spaces, "в «Psy-CRM ▾» нет выхода в «Мой кабинет»"
+    assert "if (w.id === 'admin') return canUseMobileAdmin(user);" in spaces, "«Админка» должна показываться только по роли"
+    access = _strip_comments((mobile / "crmAccess.ts").read_text(encoding="utf-8"))
+    assert "return isBookingAdmin(user) || !!user?.isAdmin;" in _between(access, "export function canUseMobileAdmin(", "\n}"), \
+        "«Админка» в меню показывается не тем, кого пускает сама админка"
+    sw = _strip_comments((mobile / "WorkspaceSwitcher.tsx").read_text(encoding="utf-8"))
+    assert "{workspacesFor(user).map(w => (" in sw, "список разделов в шторке — не по правилам доступа"
+    assert "aria-current={w.id === current ? 'true' : undefined}" in sw, "текущий раздел не отмечен"
+    assert "aria-current={it.current ? 'page' : undefined}" in sw, "текущий пункт раздела («Анкета») не отмечен"
+    assert "current: location.pathname.startsWith('/m/crm/profile')," in items
     assert "window.scrollTo(0, saved ?? 0)" in layout, "прокрутка не сбрасывается при смене экрана (X5-08)"
 
 

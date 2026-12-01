@@ -62,14 +62,43 @@ export function canBookCabinets(user: Pick<User, 'role'> | null | undefined): bo
  *  меню — теперь ею же закрыты сама страница, вкладка «Касса» и кнопки
  *  пополнения на телефоне. Логику не менять без решения владельца. */
 export function userCanAccessFinance(user: User | null | undefined): boolean {
+    if (isViewOnlyStaff(user)) return false;
     return hasPermission(user, 'finance.manage_cashbox')
         || hasPermission(user, 'finance.view_reports');
 }
 
 /** «Права доступа» — только владелец и старший админ (как было в AdminLayout). */
-export function userCanAccessRights(user: Pick<User, 'role'> | null | undefined): boolean {
+export function userCanAccessRights(user: Pick<User, 'role' | 'viewOnlyFrom'> | null | undefined): boolean {
+    if (isViewOnlyStaff(user)) return false;
     return user?.role === 'owner' || user?.role === 'senior_admin';
 }
+
+/**
+ * Администратор «только просмотр» (User.viewOnlyFrom, дата уже наступила).
+ *
+ * Решение владельца 01.12.2026: такому администратору оставлено расписание
+ * броней и его личное; касса, клиенты, отчёты и остальные разделы закрыты.
+ * Решает сервер (services/staff_scope.py: read_refusal / write_refusal) — он
+ * просто не отдаёт закрытое. Здесь — чтобы меню не показывало разделы,
+ * которые откроются ошибкой. Зеркало серверного is_view_only: владельца не
+ * касается; дату, которую не разобрать, считаем уже наступившей.
+ */
+export function isViewOnlyStaff(
+    user: Pick<User, 'role' | 'viewOnlyFrom'> | null | undefined,
+    now: number = Date.now(),
+): boolean {
+    if (!user || (user.role !== 'admin' && user.role !== 'senior_admin')) return false;
+    const from = (user.viewOnlyFrom || '').trim().slice(0, 10);
+    if (!from) return false;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(from)) return true;
+    // «Сегодня» — по Батуми (UTC+4), как на сервере.
+    return new Date(now + 4 * 3600 * 1000).toISOString().slice(0, 10) >= from;
+}
+
+/** Разделы админки, открытые администратору «только просмотр»: расписание
+ *  броней и личное (абонемент, бонусы, профиль). Всё остальное уводит сюда. */
+export const VIEW_ONLY_HOME = '/admin/bookings';
+export const VIEW_ONLY_HOME_MOBILE = '/m/admin/bookings';
 
 /** Сколько часов назад можно ставить начало брони — как на сервере
  *  (bookings/routes.py → BACKDATE_HOURS, владелец 12.10): админ 12 ч, старший

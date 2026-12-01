@@ -310,6 +310,26 @@ def migrate_add_columns():
             except Exception:
                 conn.rollback()
 
+    # booking.reminder_day_sent_for / reminder_end_sent_for (шаг 4 мобильной
+    # брони, 28.11): для какого начала / конца брони уже ушло напоминание
+    # «накануне» / «перед концом» (services/booking_reminders.py). Обнуляемые,
+    # без дефолта и без индекса: у старых броней NULL = «не отправляли».
+    for _col in ("reminder_day_sent_for", "reminder_end_sent_for"):
+        with engine.connect() as conn:
+            try:
+                if dialect == 'postgresql':
+                    conn.execute(text(f"ALTER TABLE booking ADD COLUMN IF NOT EXISTS {_col} TIMESTAMP"))
+                else:
+                    conn.execute(text(f"ALTER TABLE booking ADD COLUMN {_col} TIMESTAMP"))
+                conn.commit()
+            except Exception as _e:
+                conn.rollback()
+                # В Postgres «ADD COLUMN IF NOT EXISTS» молча проходит, если колонка
+                # уже есть, — значит, ошибка здесь настоящая (замок, права). Без
+                # колонки упадёт КАЖДЫЙ запрос броней, поэтому молчать нельзя.
+                if dialect == 'postgresql':
+                    logger.error(f"[migrate] booking.{_col} НЕ добавлена: {_e!r} — запросы броней будут падать")
+
     # ── Hot-path indexes (2026-07-13 audit) ───────────────────────────────
     # `booking` carried indexes only on user_id / created_at / payment_status /
     # reminder_sent_at / created_by_id, while ~69 queries filter on date,

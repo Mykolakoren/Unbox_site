@@ -1,5 +1,6 @@
 """Bookings — all booking endpoints: list, create, cancel, reschedule, re-rent, link-client."""
 import contextlib
+import contextvars
 import copy
 import logging
 import math
@@ -1602,7 +1603,9 @@ def read_bookings(
     bookings = session.exec(
         stmt.order_by(Booking.date.desc()).offset(skip).limit(limit)
     ).all()
-    return [enrich_booking_status(b) for b in bookings]
+    # 01.12.2026: администратору «только просмотр» — расписание без денег клиентов.
+    from app.services.staff_scope import bookings_for_viewer
+    return bookings_for_viewer(session, current_user, [enrich_booking_status(b) for b in bookings])
 
 
 # Потолок списка занятости. Он должен быть ВЫШЕ того, что физически помещается в
@@ -4958,8 +4961,13 @@ def cancel_booking(
     # and both then refunded — the second one re-reading the already-credited
     # balance and adding the refund on top. The row lock makes the second
     # request wait, and the `cancelled` short-circuit below then returns cleanly.
+    # populate_existing (01.12.2026, ревизия шага 3): если бронь уже лежит в этой
+    # сессии (её прочитал вызывающий код, например пропуск пачкой), обычный SELECT
+    # после ожидания замка вернул бы СТАРЫЙ объект со статусом confirmed — и второй
+    # запрос вернул бы деньги ещё раз. С этим флагом строка перечитывается из базы.
     booking = session.exec(
         select(Booking).where(Booking.id == b_uuid).with_for_update()
+        .execution_options(populate_existing=True)
     ).first()
     if not booking:
         raise HTTPException(status_code=404, detail="Бронь не найдена — возможно, её уже удалили")
@@ -5123,6 +5131,12 @@ def cancel_booking(
         },
     )
 
+    # Пакетный «пропуск» (skip_bookings ниже) шлёт клиенту и в чат админов по
+    # ОДНОМУ итоговому сообщению вместо N — выходим до одиночных уведомлений.
+    # Всё, что выше (права, 24 часа, возврат, история, лист ожидания), уже сделано.
+    if _QUIET_CANCEL.get():
+        return booking
+
     # ── Telegram notification to the booking owner (Excel #58) ──
     # Non-blocking — failure here must never break the cancel flow.
     try:
@@ -5194,6 +5208,195 @@ def cancel_booking(
         logger.warning(f"[Admin TG alert / cancel] Non-blocking failure: {e}")
 
     return booking
+
+
+# ─── «Пропустить»: несколько своих броней одним действием ────────────────────
+# Шаг 3 плана мобильной брони (владелец 28–30.11.2026: «пропустить неделю / отпуск —
+# те же правила возврата, что у обычной отмены, без новых льгот»). За 90 дней люди
+# 271 раз отменяли отдельные брони внутри серии, а «отпуск» клиента админы снимали
+# вручную по одной брони.
+#
+# Своей денежной логики здесь НЕТ: каждая бронь отменяется обычной cancel_booking —
+# те же права, правило 24 часов, возврат, история, лист ожидания. Отличие одно:
+# вместо N сообщений клиенту и N — в чат админов уходит по одному итоговому.
+# Флаг живёт в contextvar, а не в параметре ручки: параметр стал бы частью адреса
+# (?quiet=1), и человек мог бы отменять брони без сообщения админам.
+_QUIET_CANCEL: contextvars.ContextVar[bool] = contextvars.ContextVar("unbox_quiet_cancel", default=False)
+
+SKIP_MAX_BOOKINGS = 60
+# Фронт читает слова «пересда…/переаренд…» в причине отмены как пересдачу (возврат
+# 50 %) — в причину пропуска они попасть не должны.
+_SKIP_NOTE_FORBIDDEN = ("пересда", "переаренд", "re-rent", "rerent")
+
+
+class SkipRequest(PydanticBaseModel):
+    booking_ids: List[str]
+    # Короткая пометка человека («отпуск», «командировка») — попадёт в причину отмены.
+    note: Optional[str] = None
+
+
+@router.post("/skip")
+def skip_bookings(
+    payload: SkipRequest,
+    background_tasks: BackgroundTasks,
+    session: Session = Depends(deps.get_session),
+    current_user: User = Depends(deps.get_current_user),
+) -> Any:
+    """Пропустить несколько СВОИХ броней (неделю серии или отпуск) одним действием.
+
+    Каждая бронь проходит обычную отмену — с теми же правами, что у человека при
+    отмене по одной (клиенту меньше чем за сутки нельзя; сотруднику свою позднюю
+    бронь можно, как и обычной отменой). Та, что не проходит, остаётся как была и
+    возвращается в `skipped` с причиной — остальные отменяются. Уже прошедшие брони
+    пропуск не трогает никому: «пропустить» — это про будущее. Чужие брони этой
+    ручкой не отменить даже админу: у отмены чужой брони свои правила (причина,
+    отчёт владельцу), для неё есть обычная отмена.
+    """
+    ids: list[str] = []
+    for raw in payload.booking_ids or []:
+        one = str(raw).strip()
+        if one and one not in ids:
+            ids.append(one)
+    if not ids:
+        raise HTTPException(status_code=400, detail="Не выбрано ни одной брони")
+    if len(ids) > SKIP_MAX_BOOKINGS:
+        raise HTTPException(status_code=400, detail=f"За один раз можно пропустить не больше {SKIP_MAX_BOOKINGS} броней")
+
+    note = " ".join((payload.note or "").split())[:80]
+    if any(word in note.lower() for word in _SKIP_NOTE_FORBIDDEN):
+        note = ""
+    reason = f"Пропуск: {note}" if note else "Пропуск по просьбе клиента"
+
+    skipped: list[dict] = []
+    todo: list[dict] = []
+    for one in ids:
+        try:
+            b = session.get(Booking, UUID(one))
+        except ValueError:
+            b = None
+        if not b:
+            skipped.append({"id": one, "date": None, "start_time": None, "reason": "Бронь не найдена"})
+            continue
+        info = {"id": str(b.id), "date": b.date.isoformat() if b.date else None, "start_time": b.start_time,
+                "resource_id": b.resource_id, "_date": b.date}
+        if not _check_ownership(b, current_user):
+            skipped.append({**info, "reason": "Это не ваша бронь"})
+        elif b.status == "cancelled":
+            skipped.append({**info, "reason": "Уже отменена"})
+        elif _is_past(b):
+            skipped.append({**info, "reason": "Бронь уже прошла"})
+        else:
+            todo.append(info)
+    todo.sort(key=lambda x: (x["_date"] or datetime.min, x["start_time"] or ""))
+
+    def _status_now(booking_id: str, lock: bool = False) -> Optional[str]:
+        """Статус брони прямо из базы, мимо объектов сессии."""
+        q = select(Booking.status).where(Booking.id == UUID(booking_id))
+        if lock:
+            q = q.with_for_update()
+        return session.exec(q).first()
+
+    cancelled: list[dict] = []
+    token = _QUIET_CANCEL.set(True)
+    try:
+        for info in todo:
+            # 01.12.2026 (ревизия шага 3): двойное нажатие или повтор запроса после
+            # обрыва связи. Брони выше прочитаны в сессию ЗАРАНЕЕ, и без сброса
+            # второй запрос, дождавшись замка, видел бы старый статус confirmed и
+            # возвращал деньги второй раз. Поэтому перед каждой бронью: забыть всё
+            # прочитанное и спросить статус у базы под замком строки.
+            session.expire_all()
+            try:
+                if _status_now(info["id"], lock=True) == "cancelled":
+                    session.rollback()
+                    skipped.append({**info, "reason": "Уже отменена"})
+                    continue
+                cancel_booking(  # type: ignore[misc]
+                    booking_id=info["id"], background_tasks=background_tasks,
+                    session=session, current_user=current_user,
+                    refund_percent=1.0, reason=reason,
+                )
+            except HTTPException as e:
+                session.rollback()
+                skipped.append({**info, "reason": str(e.detail)})
+                continue
+            except Exception as e:  # noqa: BLE001
+                # Сбой не по правилам (база, пересчёт соседних броней). Отмена
+                # фиксируется раньше «хвоста» (лист ожидания, история), поэтому
+                # бронь могла уже отмениться — верим базе, а не догадке. Остальные
+                # брони пачки отменяем дальше: иначе человек увидит ошибку, хотя
+                # половина уже отменена, и итоговое сообщение не уйдёт.
+                session.rollback()
+                logger.error(f"[Bookings skip] {info['id']} failed mid-cancel: {e!r}", exc_info=True)
+                try:
+                    done = _status_now(info["id"]) == "cancelled"
+                except Exception:  # noqa: BLE001
+                    session.rollback()
+                    done = False
+                if done:
+                    cancelled.append(info)
+                else:
+                    skipped.append({**info, "reason": "Не получилось отменить — попробуйте ещё раз"})
+                continue
+            cancelled.append(info)
+    finally:
+        _QUIET_CANCEL.reset(token)
+
+    if cancelled:
+        _notify_bookings_skipped(session, current_user, cancelled, len(skipped), reason)
+
+    def _public(rows: list[dict]) -> list[dict]:
+        return [{k: v for k, v in r.items() if not k.startswith("_")} for r in rows]
+
+    return {"ok": True, "cancelled": _public(cancelled), "skipped": _public(skipped)}
+
+
+def _notify_bookings_skipped(session: Session, user: User, cancelled: list[dict], skipped_count: int, reason: str) -> None:
+    """Одно итоговое сообщение клиенту и одно — в чат админов. Сбой Telegram не
+    должен ломать уже сделанный пропуск."""
+    try:
+        from app.models.resource import Resource as ResModel
+        names: dict[str, str] = {}
+
+        def _room(rid: Optional[str]) -> str:
+            if not rid:
+                return "—"
+            if rid not in names:
+                res = session.get(ResModel, rid)
+                names[rid] = (res.name if res and res.name else rid)
+            return names[rid]
+
+        n = len(cancelled)
+        word = "бронь" if n % 10 == 1 and n % 100 != 11 else (
+            "брони" if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14) else "броней")
+        lines = [
+            f"• {telegram_service._fmt_date(c['_date'])}, {c['start_time']} · {_room(c['resource_id'])}"
+            for c in cancelled[:12] if c.get("_date")
+        ]
+        if n > 12:
+            lines.append(f"…и ещё {n - 12}")
+        if user.telegram_id:
+            tail = (f"\n\nНе удалось отменить: {skipped_count} — откройте «Мои брони»." if skipped_count else "")
+            from html import escape as _esc
+            telegram_service.send_message(
+                str(user.telegram_id),
+                f"✖ <b>Вы пропустили {n} {word}</b>\n\n" + "\n".join(_esc(x) for x in lines)
+                + "\n\nВозврат — по обычным правилам отмены: списанное вернули, остальное не спишется." + tail,
+            )
+        when = ", ".join(f"{c['_date'].strftime('%d.%m')} {c['start_time']}" for c in cancelled[:12] if c.get("_date"))
+        telegram_service.send_admin_event(
+            event="booking_cancelled",
+            fields={
+                "Арендатор": user.name or user.email,
+                "Кто отменил": f"клиент сам ({user.name or user.email}) — пропуск {n} {word}",
+                "Когда": when + (f" …и ещё {n - 12}" if n > 12 else ""),
+                "Кабинет": ", ".join(sorted({_room(c["resource_id"]) for c in cancelled})),
+                "Возврат": "100%",
+                "Причина": reason,
+            },
+        )
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"[Bookings skipped] notification failed: {e}")
 
 
 # ─── Reschedule booking (drag-to-move) ────────────────────────────────────────
@@ -8839,7 +9042,8 @@ def list_pending_approvals(
         select(Booking).where(Booking.status == "pending_approval")
         .order_by(Booking.created_at.desc())
     ).all()
-    return [enrich_booking_status(b) for b in pending]
+    from app.services.staff_scope import bookings_for_viewer
+    return bookings_for_viewer(session, current_user, [enrich_booking_status(b) for b in pending])
 
 
 @router.post("/{booking_id}/approve", response_model=BookingRead)

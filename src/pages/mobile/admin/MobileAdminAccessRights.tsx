@@ -93,7 +93,7 @@ function RightsScreen() {
             <MobilePageHeader
                 title="Права доступа"
                 subtitle={loaded ? `В команде ${staff.length}` : undefined}
-                fallbackTo="/m/admin/dashboard"
+                fallbackTo="/m/admin/more"
             />
             <div style={{ padding: '0 16px', paddingTop: 16, display: 'flex', flexDirection: 'column', gap: 16 }}>
                 <p style={{ fontSize: 14, lineHeight: 1.45, color: 'var(--color-ink-60)', margin: 0 }}>{RIGHTS_HINT}</p>

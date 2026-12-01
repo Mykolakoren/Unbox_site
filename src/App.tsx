@@ -94,7 +94,7 @@ const MobileAdminSpecialists = lazy(() => import('./pages/mobile/admin/MobileAdm
 const MobileAdminKB = lazy(() => import('./pages/mobile/admin/MobileAdminKB').then(m => ({ default: m.MobileAdminKB })));
 const MobileAdminBookings = lazy(() => import('./pages/mobile/admin/MobileAdminBookings').then(m => ({ default: m.MobileAdminBookings })));
 const MobileAdminCrm = lazy(() => import('./pages/mobile/admin/MobileAdminCrm').then(m => ({ default: m.MobileAdminCrm })));
-const MobileAdminWaitlist = lazy(() => import('./pages/mobile/admin/MobileAdminWaitlist').then(m => ({ default: m.MobileAdminWaitlist })));
+const MobileAdminMore = lazy(() => import('./pages/mobile/admin/MobileAdminMore').then(m => ({ default: m.MobileAdminMore })));
 const MobileAdminUserCard = lazy(() => import('./pages/mobile/admin/MobileAdminUserCard').then(m => ({ default: m.MobileAdminUserCard })));
 const MobileAdminAccessRights = lazy(() => import('./pages/mobile/admin/MobileAdminAccessRights').then(m => ({ default: m.MobileAdminAccessRights })));
 const MobileSpecialists = lazy(() => import('./pages/mobile/MobileSpecialists').then(m => ({ default: m.MobileSpecialists })));
@@ -218,7 +218,9 @@ function App() {
         [/^\/admin\/knowledge-base\/?$/, '/m/admin/kb'],
         // Волна 4 (G8-06): «Обслуживание» на телефоне — вкладка в «Кабинетах».
         [/^\/admin\/maintenance\/?$/, '/m/admin/cabinets?tab=maintenance'],
-        [/^\/admin\/(bookings|users|finance|tasks|specialists|crm|cabinets|team|waitlist|access-rights)\/?$/, '/m/admin/$1'],
+        // Шаг 5 (30.11): «Лист ожидания» на телефоне — вкладка в «Кабинетах».
+        [/^\/admin\/waitlist\/?$/, '/m/admin/cabinets?tab=waitlist'],
+        [/^\/admin\/(bookings|users|finance|tasks|specialists|crm|cabinets|team|access-rights)\/?$/, '/m/admin/$1'],
         [/^\/admin\/[^/]+\/?$/, '/m/admin'],  // остальные разделы админки
         [/^\/crm\/?$/, '/m/crm'],
         // Расписание — до общего правила ниже, иначе ссылка «Расписание»
@@ -455,7 +457,12 @@ function App() {
           <Route path="bookings" element={<MobileAdminBookings />} />
           <Route path="crm" element={<MobileAdminCrm />} />
           <Route path="access-rights" element={<MobileAdminAccessRights />} />
-          <Route path="waitlist" element={<MobileAdminWaitlist />} />
+          {/* Шаг 5 (30.11): пятая вкладка «Ещё» — дом для заявок, задач, кабинетов,
+              специалистов, команды, базы знаний, CRM клиентов и прав доступа. */}
+          <Route path="more" element={<MobileAdminMore />} />
+          {/* Отдельного экрана «Ожидание слотов» в меню не было — тот же список
+              есть в «Кабинетах» (вкладка «Ожидание»). Старые ссылки ведут туда. */}
+          <Route path="waitlist" element={<Navigate to="/m/admin/cabinets?tab=waitlist" replace />} />
         </Route>
 
         <Route path="*" element={<Navigate to="/" replace />} />

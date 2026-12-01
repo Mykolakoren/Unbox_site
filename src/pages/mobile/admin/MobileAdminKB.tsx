@@ -38,7 +38,7 @@ export function MobileAdminKB() {
         // 09.11 фаза 3: шапка во всю ширину, число разделов — в подзаголовке (без
         // повторной подписи «БАЗА ЗНАНИЙ · 5»); разделы — одна группа с линиями.
         <div style={{ paddingBottom: 90 }}>
-            <MobilePageHeader title="База знаний" subtitle={`${SECTIONS.length} разделов`} fallbackTo="/m/admin/dashboard" />
+            <MobilePageHeader title="База знаний" subtitle={`${SECTIONS.length} разделов`} fallbackTo="/m/admin/more" />
             <div style={{ padding: '16px 16px 0' }}>
 
             <div style={{

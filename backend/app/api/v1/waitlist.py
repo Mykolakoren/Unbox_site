@@ -19,6 +19,15 @@ router = APIRouter()
 _TBILISI_OFFSET = timedelta(hours=4)
 
 
+def _past_cutoff() -> datetime:
+    """Граница «прошедших» подписок: всё, что раньше, — вчера и старше по
+    Тбилиси. Одна на автоотмену и на список /waitlist/my, чтобы они не разошлись."""
+    tb_now = datetime.utcnow() + _TBILISI_OFFSET
+    tb_today_start = tb_now.replace(hour=0, minute=0, second=0, microsecond=0)
+    # DB convention is UTC-naive (see backend/app/api/v1/crm/sessions.py:84-87)
+    return tb_today_start - _TBILISI_OFFSET
+
+
 def _expire_past_for_user(session: Session, user_uuid) -> int:
     """Mark waitlist entries past today (Tbilisi) as cancelled.
 
@@ -30,10 +39,7 @@ def _expire_past_for_user(session: Session, user_uuid) -> int:
     (Tbilisi). Same-day entries stay active until next calendar day, so
     last-minute slot openings can still trigger a TG match.
     """
-    tb_now = datetime.utcnow() + _TBILISI_OFFSET
-    tb_today_start = tb_now.replace(hour=0, minute=0, second=0, microsecond=0)
-    # DB convention is UTC-naive (see backend/app/api/v1/crm/sessions.py:84-87)
-    utc_today_start = tb_today_start - _TBILISI_OFFSET
+    utc_today_start = _past_cutoff()
     past = session.exec(
         select(Waitlist).where(
             Waitlist.user_uuid == user_uuid,
@@ -60,15 +66,23 @@ def read_my_waitlist(
     limit: int = 100,
 ) -> Any:
     """
-    Retrieve current user's *active* waitlist entries. Past entries are
-    auto-cancelled on each call so the user never sees stale rows for
-    dates that have already passed.
+    Подписки человека на сегодня и будущие дни: те, что ещё ждут (active), и
+    сработавшие (fulfilled). Прошедшие не отдаём: ждущие автоотменяются при
+    каждом вызове, сработавшие отсекает та же граница по дате.
+
+    30.11: раньше отдавались только active. Сработавшая подписка пропадала из
+    «Слежу за слотами» ровно в момент, когда время освободилось, — страница
+    умеет показать «Освободилось» с кнопкой «Забронировать», но таких записей
+    не получала, а ссылка из уведомления вела в пустой список.
+    Статус приходит в каждой записи — считать «всё, что вернулось, активно» нельзя.
     """
     _expire_past_for_user(session, current_user.id)
     statement = (
         select(Waitlist)
         .where(Waitlist.user_uuid == current_user.id)
-        .where(Waitlist.status == "active")
+        .where(Waitlist.status.in_(("active", "fulfilled")))  # type: ignore[attr-defined]
+        .where(Waitlist.date >= _past_cutoff())
+        .order_by(Waitlist.date, Waitlist.start_time)  # type: ignore[arg-type]
         .offset(skip)
         .limit(limit)
     )

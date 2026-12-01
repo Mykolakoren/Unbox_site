@@ -11,13 +11,17 @@ with a user". This is expected — we log and return False without raising.
 import logging
 from datetime import datetime, timedelta
 from html import escape
-from typing import Optional, List
+from typing import NamedTuple, Optional, List
 
 import requests
 
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
+
+# Запасной адрес сайта для ссылок в сообщениях — только если в настройках нет
+# SITE_URL (этот файл попал на сервер раньше нового config.py).
+_SITE_URL_FALLBACK = "https://unbox.com.ge"
 
 FORMAT_LABELS = {
     "individual": "Индивидуальная сессия",
@@ -31,6 +35,17 @@ BOT_BLOCKED_ERRORS = {
     "Forbidden: user is deactivated",
     "Forbidden: bot can't initiate conversation with a user",
 }
+
+
+class DayReminderItem(NamedTuple):
+    """Одна бронь в напоминании накануне (send_booking_day_reminder)."""
+    booking_id: str
+    date: datetime                 # день брони
+    start_time: str                # «11:00»
+    end_time: str                  # «12:30»
+    resource_name: str
+    location_name: Optional[str]
+    refund_open: bool              # до начала больше суток — отмена с возвратом ещё возможна
 
 
 class TelegramService:
@@ -277,7 +292,10 @@ class TelegramService:
             f"📍 {escape(resource_name)}{loc_line}\n"
             f"\n"
             f"Успейте забронировать до того, как его займут:\n"
-            f"https://unbox.com.ge/booking"
+            # 30.11: было …/booking — такого адреса на сайте нет, человек попадал
+            # на главную. «Слежу за слотами» показывает сработавшую подписку с
+            # кнопкой «Забронировать»; на телефоне адрес сам уходит в /m/waitlist.
+            f"{self._site_link('/dashboard/waitlist')}"
         )
 
         return self._send_message(chat_id=chat_id, text=text, parse_mode="HTML")
@@ -715,14 +733,178 @@ class TelegramService:
         )
         return self._send_message(chat_id=chat_id, text=text, parse_mode="HTML")
 
+    # ─── Напоминания, которые помогают (шаг 4 мобильной брони, 28.11) ────────
+    #
+    # Два сообщения владельцу брони: «завтра у вас бронь — отменить с возвратом
+    # можно до …» и «бронь заканчивается, кабинет после вас свободен — можно
+    # продлить». Кого и когда спрашивать, решает services/booking_reminders.py;
+    # здесь только текст, кнопки и отправка.
+    #
+    # Кнопки — ТОЛЬКО ссылки на сайт (url), без callback_data: из бота ничего не
+    # отменяется, не переносится и не списывается. Человек попадает на экран
+    # сайта, где видит цену и сам подтверждает действие.
+
+    DAY_REMINDER_MAX_LINES = 12  # длиннее список не читается; остальное — «и ещё N»
+
+    @staticmethod
+    def _site_link(path: str) -> str:
+        """Адрес на сайте: база — только из настроек (SITE_URL). Запасной адрес —
+        на случай, если этот файл окажется на сервере раньше нового config.py:
+        сообщение «слот освободился» не должно из-за этого пропасть."""
+        return (getattr(settings, "SITE_URL", None) or _SITE_URL_FALLBACK).rstrip("/") + path
+
+    @staticmethod
+    def _plural_bookings(n: int) -> str:
+        """1 бронь · 2–4 брони · 5–20 броней · 21 бронь …"""
+        if n % 10 == 1 and n % 100 != 11:
+            return "бронь"
+        if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14):
+            return "брони"
+        return "броней"
+
+    @staticmethod
+    def booking_day_reminder_markup(items: List["DayReminderItem"]) -> dict:
+        """Кнопки напоминания накануне. Одна бронь — «Открыть бронь» и, пока до
+        начала больше суток, «Перенести» (сразу на её день); несколько — одна
+        «Мои брони». Позже суток клиенту перенос уже закрыт (кроме бесплатных
+        переносов абонемента — они в самой брони), кнопку-тупик не показываем."""
+        link = TelegramService._site_link
+        if len(items) == 1:
+            it = items[0]
+            row = [{"text": "Открыть бронь", "url": link(f"/m/bookings?open={it.booking_id}")}]
+            if it.refund_open:
+                row.append({"text": "Перенести",
+                            "url": link(f"/m/find?reschedule={it.booking_id}&date={it.date.strftime('%Y-%m-%d')}")})
+            return {"inline_keyboard": [row]}
+        return {"inline_keyboard": [[{"text": "Мои брони", "url": link("/m/bookings")}]]}
+
+    @staticmethod
+    def booking_day_reminder_text(items: List["DayReminderItem"]) -> str:
+        """Текст напоминания накануне: `items` — брони ОДНОГО человека на завтра,
+        по времени начала. Срок отмены с возвратом — за сутки до начала, то
+        есть сегодня в час начала брони; `refund_open=False` — он уже прошёл."""
+        day_label = escape(TelegramService._fmt_date_short(items[0].date))
+        if len(items) == 1:
+            it = items[0]
+            where = escape(it.resource_name)
+            if it.location_name:
+                where += f" · {escape(it.location_name)}"
+            deadline = (
+                f"Отменить с полным возвратом можно до сегодня {escape(it.start_time)}. "
+                "Позже — только «Пересдать»."
+                if it.refund_open else
+                "Отмена с возвратом уже закрыта — бронь можно пересдать."
+            )
+            return (
+                f"📅 <b>Завтра, {day_label}, {escape(it.start_time)}–{escape(it.end_time)}</b>\n"
+                f"📍 {where}\n"
+                f"\n"
+                f"{deadline}"
+            )
+
+        n = len(items)
+        any_open = any(it.refund_open for it in items)
+        # Кабинеты с одинаковым названием есть в разных центрах — центр
+        # дописываем, только если брони человека завтра в разных.
+        several_places = len({it.location_name for it in items}) > 1
+        lines = []
+        for it in items[:TelegramService.DAY_REMINDER_MAX_LINES]:
+            line = f"• {escape(it.start_time)}–{escape(it.end_time)} · {escape(it.resource_name)}"
+            if several_places and it.location_name:
+                line += f" · {escape(it.location_name)}"
+            if it.refund_open:
+                line += f" — отмена с возвратом до {escape(it.start_time)}"
+            elif any_open:
+                line += " — отмена с возвратом уже закрыта"
+            lines.append(line)
+        if n > len(lines):
+            lines.append(f"… и ещё {n - len(lines)}")
+        footer = (
+            "Позже указанного времени бронь можно только пересдать."
+            if any_open else
+            "Отмена с возвратом уже закрыта — брони можно пересдать."
+        )
+        return (
+            f"📅 <b>Завтра, {day_label} — {n} {TelegramService._plural_bookings(n)}</b>\n"
+            f"\n"
+            + "\n".join(lines) + "\n"
+            f"\n"
+            f"{footer}"
+        )
+
+    def send_booking_day_reminder(self, *, chat_id: str, items: List["DayReminderItem"]) -> bool:
+        """ОДНО сообщение человеку про все его брони на завтра. Вызывающий
+        ставит отметку (Booking.reminder_day_sent_for) только при True."""
+        if not chat_id or not items:
+            return False
+        return self._send_message(
+            chat_id=chat_id,
+            text=self.booking_day_reminder_text(items),
+            parse_mode="HTML",
+            reply_markup=self.booking_day_reminder_markup(items),
+        )
+
+    @staticmethod
+    def booking_end_reminder_markup(booking_id) -> dict:
+        """Кнопка «Продлить на 30 минут» — ссылка на бронь на сайте: цену и
+        подтверждение человек видит там, из бота ничего не списывается."""
+        return {"inline_keyboard": [[{
+            "text": "Продлить на 30 минут",
+            "url": TelegramService._site_link(f"/m/bookings?open={booking_id}&do=extend"),
+        }]]}
+
+    @staticmethod
+    def booking_end_reminder_text(*, resource_name: str, end_time: str, free_until: str,
+                                  minutes_left: int = 10) -> str:
+        return (
+            f"⏳ <b>Через {int(minutes_left)} минут бронь заканчивается</b>\n"
+            f"📍 {escape(resource_name)}, до {escape(end_time)}\n"
+            f"\n"
+            f"После вас кабинет свободен до {escape(free_until)}. "
+            f"Можно продлить на 30 минут — цену покажем до подтверждения."
+        )
+
+    def send_booking_end_reminder(
+        self,
+        *,
+        chat_id: str,
+        resource_name: str,
+        end_time: str,
+        free_until: str,
+        booking_id: str,
+        minutes_left: int = 10,
+    ) -> bool:
+        """«Бронь заканчивается, после вас свободно — можно продлить». Шлётся
+        только когда следующие 30 минут в кабинете действительно свободны
+        (проверяет вызывающий). Отметка — Booking.reminder_end_sent_for."""
+        if not chat_id:
+            return False
+        return self._send_message(
+            chat_id=chat_id,
+            text=self.booking_end_reminder_text(
+                resource_name=resource_name, end_time=end_time,
+                free_until=free_until, minutes_left=minutes_left,
+            ),
+            parse_mode="HTML",
+            reply_markup=self.booking_end_reminder_markup(booking_id),
+        )
+
     # ─── Helpers ──────────────────────────────────────────────────────────────
+
+    # Названия по-русски вписаны сюда, а не берутся из локали системы: на
+    # сервере русской локали нет, strftime('%B') дал бы «December».
+    _RU_MONTHS_GEN = ("января", "февраля", "марта", "апреля", "мая", "июня",
+                      "июля", "августа", "сентября", "октября", "ноября", "декабря")
 
     @staticmethod
     def _fmt_date(d: datetime) -> str:
-        months = ["января", "февраля", "марта", "апреля", "мая", "июня",
-                  "июля", "августа", "сентября", "октября", "ноября", "декабря"]
         weekdays = ["понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"]
-        return f"{weekdays[d.weekday()].capitalize()}, {d.day} {months[d.month - 1]}"
+        return f"{weekdays[d.weekday()].capitalize()}, {d.day} {TelegramService._RU_MONTHS_GEN[d.month - 1]}"
+
+    @staticmethod
+    def _fmt_date_short(d: datetime) -> str:
+        """«вт, 1 декабря» — короткий день недели, как в ленте админов (_RU_WD)."""
+        return f"{TelegramService._RU_WD[d.weekday()]}, {d.day} {TelegramService._RU_MONTHS_GEN[d.month - 1]}"
 
     @staticmethod
     def _compute_end(start_time: str, duration_minutes: int) -> str:

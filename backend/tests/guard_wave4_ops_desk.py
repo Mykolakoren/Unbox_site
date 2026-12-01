@@ -95,11 +95,16 @@ ROLE_LINES = (
     "...(canAccessFinance ? [{ path: '/admin/finance'",
 )
 # Та же логика, что раньше стояла в AdminLayout, — дословно.
+# 01.12.2026 (владелец: другим администраторам — «только просмотр и только информации о
+# бронях, финансы скрываем и всё остальное тоже»): обе проверки первым делом отказывают
+# администратору «только просмотр». Остальным — ровно прежние правила.
 HELPER_LINES = (
     "export function userCanAccessFinance(user: User | null | undefined): boolean {\n"
+    "    if (isViewOnlyStaff(user)) return false;\n"
     "    return hasPermission(user, 'finance.manage_cashbox')\n"
     "        || hasPermission(user, 'finance.view_reports');\n}",
-    "export function userCanAccessRights(user: Pick<User, 'role'> | null | undefined): boolean {\n"
+    "export function userCanAccessRights(user: Pick<User, 'role' | 'viewOnlyFrom'> | null | undefined): boolean {\n"
+    "    if (isViewOnlyStaff(user)) return false;\n"
     "    return user?.role === 'owner' || user?.role === 'senior_admin';\n}",
 )
 

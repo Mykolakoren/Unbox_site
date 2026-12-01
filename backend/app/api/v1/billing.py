@@ -142,7 +142,10 @@ def _sweep_due_bookings(session: Session) -> dict[str, Any]:
     # Сначала снимаем истёкшие паузы: бронь, списываемая следом, должна видеть
     # уже действующий абонемент.
     unfrozen = _auto_unfreeze_step(session)
-    due = find_due_pending(session, lookahead_hours=24.0)
+    # paused — брони в центре, закрытом на их дату: их не списываем (01.12.2026).
+    paused: list = []
+    due = find_due_pending(session, lookahead_hours=24.0, paused=paused)
+    paused_count = len(paused)
     settled = 0
     failures: list[dict] = []
 
@@ -299,6 +302,9 @@ def _sweep_due_bookings(session: Session) -> dict[str, Any]:
         "failures": failures[:20],  # cap to keep response small
         "unfrozen": len(unfrozen),
         "pending_reminded": reminded,
+        # Сколько броней ждёт в закрытых центрах (их не списали). Число должно
+        # только убывать; внезапный рост — в чьей-то дате закрытия опечатка.
+        "paused_closed_center": paused_count,
     }
 
 

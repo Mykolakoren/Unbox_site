@@ -134,17 +134,15 @@ export function MobileAdminInbox() {
 
     return (
         <>
-            <div style={{ paddingTop: 8, paddingBottom: 24, display: 'flex', flexDirection: 'column', gap: 16 }}>
-                {/* 09.11 фаза 3: общая крупная шапка раздела. */}
-                <MobilePageHeader
-                    variant="large"
-                    className="pb-0"
-                    title="Заявки"
-                    subtitle={<>
-                        Срочные брони и анкеты специалистов, которые ждут вашего решения.
-                        Число на вкладке «Заявки» — сколько их; колокольчик наверху — это уведомления, он считает другое.
-                    </>}
-                />
+            <div style={{ paddingBottom: 24, display: 'flex', flexDirection: 'column', gap: 16 }}>
+                {/* Шаг 5 (30.11): «Заявки» — больше не вкладка, а экран под «Ещё»: шапка
+                    внутреннего экрана со «←» (без истории — назад на «Ещё»). Пояснение —
+                    абзацем под шапкой: её подзаголовок в одну строку и обрезал бы текст. */}
+                <MobilePageHeader variant="bar" fallbackTo="/m/admin/more" title="Заявки" />
+                <p style={{ margin: 0, padding: '0 16px', fontSize: 14, lineHeight: 1.45, color: 'var(--color-ink-60)' }}>
+                    Срочные брони и анкеты специалистов, которые ждут вашего решения.
+                    Число на вкладке «Ещё» — сколько их; колокольчик наверху — это уведомления, он считает другое.
+                </p>
 
                 {specPending.length > 0 && (
                     <div style={{ padding: '0 16px' }}>

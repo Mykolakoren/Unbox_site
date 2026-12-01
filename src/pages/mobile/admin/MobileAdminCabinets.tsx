@@ -64,7 +64,7 @@ export function MobileAdminCabinets() {
     return (
         // 09.11 фаза 3: шапка во всю ширину, содержимое с полями 16; списки — ListRow.
         <div style={{ paddingBottom: 90 }}>
-            <MobilePageHeader title="Кабинеты" fallbackTo="/m/admin/dashboard" />
+            <MobilePageHeader title="Кабинеты" fallbackTo="/m/admin/more" />
             <div style={{ padding: '16px 16px 0' }}>
             <Segmented<Tab>
                 aria-label="Раздел"

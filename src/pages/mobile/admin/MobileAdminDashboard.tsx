@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import {
-    Users as UsersIcon, ShieldCheck, BookOpen, DoorOpen, Plus, Contact, KeyRound, Wallet,
-} from 'lucide-react';
+import { Plus, Wallet } from 'lucide-react';
 import { useUserStore } from '../../../store/userStore';
 import { useBookingStore } from '../../../store/bookingStore';
 import { bookingsApi } from '../../../api/bookings';
@@ -21,7 +19,7 @@ import { DueBadge } from '../../../components/admin/DueBadge';
 import { Button } from '../../../components/ui/Button';
 import { Segmented } from '../../../components/ui/Chip';
 import { MobilePageHeader } from '../../../components/ui/PageHeader';
-import { ListGroup, ListRow, ListIcon } from '../../../components/ui/ListRow';
+import { ListGroup } from '../../../components/ui/ListRow';
 import { Money } from '../../../components/ui/Money';
 import { AdminBookingRow } from './AdminBookingRow';
 import { EmptyState } from '../../../components/ui/EmptyState';
@@ -162,7 +160,6 @@ export function MobileAdminDashboard() {
 
     // Брони могли уже лежать в сторе (открывали «Брони») — тогда показываем их.
     const bookingsPending = !bookingsLoaded && bookings.length === 0;
-    const isOwnerish = currentUser?.role === 'owner' || currentUser?.role === 'senior_admin';
     // «Принять оплату» — только с правом на кассу (как вкладка «Касса»).
     const canCash = userCanAccessFinance(currentUser);
     // Недельные скидки с последнего понедельника — метка у клиента (02.10):
@@ -424,17 +421,8 @@ export function MobileAdminDashboard() {
                 )}
             </div>
 
-            {/* Разделы, которые не влезли в нижнее меню — списком, не плитками. */}
-            <nav aria-label="Ещё разделы" style={{ padding: '8px 16px 0' }}>
-                <ListGroup title="Ещё">
-                    <QuickLink to="/m/admin/crm" icon={Contact} label="CRM клиентов" hint="Спящие клиенты, воронка" />
-                    <QuickLink to="/m/admin/cabinets" icon={DoorOpen} label="Кабинеты" hint="Включить, закрыть, лист ожидания" />
-                    <QuickLink to="/m/admin/specialists" icon={ShieldCheck} label="Специалисты" hint="Анкеты на проверке" />
-                    <QuickLink to="/m/admin/team" icon={UsersIcon} label="Команда" />
-                    <QuickLink to="/m/admin/kb" icon={BookOpen} label="База знаний" />
-                    {isOwnerish && <QuickLink to="/m/admin/access-rights" icon={KeyRound} label="Права доступа" />}
-                </ListGroup>
-            </nav>
+            {/* Шаг 5 (30.11): списка «Ещё» внизу «Сегодня» больше нет — у разделов,
+                которые не влезли в нижнее меню, один дом: вкладка «Ещё» (MobileAdminMore). */}
 
             <AdminBookingSheets
                 booking={activeBooking}
@@ -560,17 +548,6 @@ function DayRow({ row, archivedName, rebate, onOpen }: { row: TodayRow; archived
             ) : undefined}
             badge={<DueBadge due={row.due} paid={row.paid} charged={row.charged} uncharged={row.uncharged} price={row.price} className="whitespace-normal h-auto py-1 max-w-[124px] text-right" status={row.status} method={row.paymentMethod} />}
             onClick={onOpen}
-        />
-    );
-}
-
-function QuickLink({ to, icon: Icon, label, hint }: { to: string; icon: React.ElementType; label: string; hint?: string }) {
-    return (
-        <ListRow
-            to={to}
-            lead={<ListIcon><Icon size={20} /></ListIcon>}
-            title={<span style={{ fontWeight: 500 }}>{label}</span>}
-            subtitle={hint}
         />
     );
 }

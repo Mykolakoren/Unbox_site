@@ -108,7 +108,7 @@ export function MobileAdminWaitlist() {
             <MobilePageHeader
                 title="Ожидание слотов"
                 subtitle={entries === null ? 'Загружаем…' : `Активных записей: ${filtered.length}`}
-                fallbackTo="/m/admin/dashboard"
+                fallbackTo="/m/admin/more"
             />
 
             <div style={{ padding: '0 16px' }}>

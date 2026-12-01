@@ -25,6 +25,8 @@ import { formatGel } from '../../utils/format';
 import { ruCountWord, ruPlural } from '../../utils/plural';
 import { hasOnlineFormat, hasOfflineFormat } from '../../utils/specialistFormat';
 import { PublicHeader } from '../public/PublicHeader';
+import { CenterNotice } from '../public/CenterNotice';
+import { UNBOX_99_ADDRESS, UNBOX_99_MAP_URL } from '../../utils/centerNotice';
 import { Skeleton } from '../ui/Skeleton';
 import { ErrorBar } from '../ui/ErrorBar';
 import { useSpecialistApplicationStatus } from '../../hooks/useSpecialistApplication';
@@ -98,6 +100,9 @@ function WelcomeGate({ onSelect }: { onSelect: (m: 'client' | 'specialist') => v
         <div style={{ ...PAGE_BG, display: 'flex', flexDirection: 'column' }}>
             {/* G1-13: у страницы не было h1 — для экранного диктора и поиска. */}
             <h1 className="sr-only">Unbox — кабинеты и специалисты в Батуми</h1>
+            {/* Объявление о едином центре (01.12.2026): первый экран сайта — этот
+                выбор «клиент / специалист», общей шапки с полосой здесь нет. */}
+            <CenterNotice />
             {/* Masthead — minimal. G1-03: справа «Войти» — экран выбора только
                 выбирает, что показать, а вход был спрятан на следующем экране. */}
             <div
@@ -441,7 +446,7 @@ function Hero({ totalSpecialists, locations }: { totalSpecialists: number | null
                     marginBottom: 44,
                 }}
             >
-                {/* G1-07: locations — это центры (Unbox One, Unbox Uni), не кабинеты. */}
+                {/* G1-07: locations — это центры, не кабинеты. С 01.12.2026 центр один — UNBOX 99. */}
                 Психологи, терапевты, коучи и педагоги принимают{' '}
                 {centers > 0
                     ? <>в&nbsp;{centers}&nbsp;{ruPlural(centers, ['центре', 'центрах', 'центрах'])} Unbox</>
@@ -1054,8 +1059,17 @@ function ContactFooter() {
             }}
         >
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(200px, 100%), 1fr))', gap: 32, marginBottom: 40 }}>
-                <ContactBlock label="Unbox One" value={<>ул. Палиашвили, 4<br/>Батуми, Грузия</>} />
-                <ContactBlock label="Unbox Uni" value={<>ул. Тбел Абусеридзе, 38<br/>Батуми, Грузия</>} />
+                {/* Один центр с 01.12.2026: Палиашвили и Абусеридзе закрыты. */}
+                <ContactBlock
+                    label="UNBOX 99"
+                    value={<>
+                        ул. {UNBOX_99_ADDRESS}<br/>Батуми, Грузия<br/>
+                        <a href={UNBOX_99_MAP_URL} target="_blank" rel="noopener noreferrer"
+                           style={{ fontSize: 14, color: GH.ink60, textDecoration: 'underline', textUnderlineOffset: 3 }}>
+                            Открыть на карте
+                        </a>
+                    </>}
+                />
                 <ContactBlock label="Телефон" value={<>+995 599 324 668<br/><span style={{ fontSize: 14, color: GH.ink60 }}>Telegram · WhatsApp</span></>} />
                 <ContactBlock label="Почта" value="unbox.psy@gmail.com" />
                 <ContactBlock label="Часы" value={<>Пн—Вс<br/>09:00 — 22:00</>} />
@@ -1232,7 +1246,7 @@ function SpecialistRoute({ onReset }: { onReset: () => void }) {
                         }}
                     >
                         {[
-                            { label: 'Кабинеты', body: '2 центра в Батуми, почасовая аренда, полная комплектация. Цены — на странице «Тарифы».' },
+                            { label: 'Кабинеты', body: 'Центр UNBOX 99 в Батуми, почасовая аренда, полная комплектация. Цены — на странице «Тарифы».' },
                             { label: 'Практика', body: 'Собственная страница, расписание, запись клиентов через сайт.' },
                             { label: 'CRM', body: 'Клиенты, сессии, заметки, финансы — в одном рабочем пространстве.' },
                         ].map((cell, i, arr) => (

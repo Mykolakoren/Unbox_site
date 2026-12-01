@@ -64,6 +64,11 @@ def read_users(
     if not include_archived:
         stmt = stmt.where(User.archived_at.is_(None))  # type: ignore
     users = session.exec(stmt.offset(skip).limit(limit)).all()
+    # 01.12.2026: администратор «только просмотр» получает список людей, чтобы
+    # у брони было имя, — но без денег, скидок, абонементов и контактов.
+    from app.services.staff_scope import is_view_only, mask_user_for_view_only
+    if is_view_only(current_user):
+        return [mask_user_for_view_only(UserRead.model_validate(u).model_dump(), current_user) for u in users]
     return users
 
 

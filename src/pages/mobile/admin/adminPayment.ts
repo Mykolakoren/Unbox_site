@@ -5,6 +5,8 @@ import { applyAllocation } from '../../../utils/balanceAllocation';
 import { useAllocationIndex } from '../../../hooks/useBalanceAllocation';
 import { futureChargedDue, todayRows, byClient, bookingDayKey, batumiDayKey } from '../../../utils/adminToday';
 import { branchOfBooking } from '../../../utils/cashBranch';
+import { useUserStore } from '../../../store/userStore';
+import { isViewOnlyStaff } from '../../../utils/permissions';
 
 // Филиал по кабинету — общий с компьютером (src/utils/cashBranch.ts).
 export { branchOfBooking };
@@ -20,7 +22,12 @@ export { branchOfBooking };
 export function useAdminDueMap(bookings: BookingHistoryItem[], users: User[]): Map<string, DueInfo> {
     // 03.10: поверх — раскладка ленты с сервера (applyAllocation), как на компьютере.
     const allocIndex = useAllocationIndex(users || [], bookings || []);
+    const moneyHidden = useUserStore(s => isViewOnlyStaff(s.currentUser));
     return useMemo(() => {
+        // «Только просмотр» (01.12.2026): балансы клиентов такому администратору сервер
+        // не отдаёт, и экран посчитал бы каждую бронь «к оплате» — ложная тревога.
+        // Денежных меток у него нет вовсе.
+        if (moneyHidden) return new Map<string, DueInfo>();
         const bal = new Map<string, number>();
         for (const u of users || []) {
             const v = Number(u.balance ?? 0);
@@ -29,7 +36,7 @@ export function useAdminDueMap(bookings: BookingHistoryItem[], users: User[]): M
         }
         const balanceOf = (uid: string) => (bal.has(uid) ? bal.get(uid)! : null);
         return applyAllocation(computeDueByBooking(bookings, balanceOf), bookings, allocIndex, balanceOf);
-    }, [bookings, users, allocIndex]);
+    }, [bookings, users, allocIndex, moneyHidden]);
 }
 
 export interface AcceptPayment {

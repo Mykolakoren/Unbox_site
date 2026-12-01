@@ -16,6 +16,8 @@ import { useTouchDensity } from '../../hooks/useTouchDensity';
 import { isAdminFlowPath, useAdminFlow } from './adminFlow';
 import { isBookingAdmin } from './crmAccess';
 import { useBookingStore } from '../../store/bookingStore';
+import { WorkspaceBar } from './WorkspaceSwitcher';
+import { hasSeveralWorkspaces } from './workspaces';
 
 /**
  * Mobile beta shell.
@@ -157,6 +159,15 @@ export function MobileLayout() {
     // профиль, а кнопки «забронировать» в /m/find упрутся в backend
     // permission check, если роль не позволяет.
 
+    // Шаг 5 плана мобильной брони (30.11): переключатель разделов «Мой кабинет ▾» —
+    // на том же месте, что в Psy-CRM и админке (слева вверху). Только тем, у кого
+    // разделов больше одного: обычному клиенту переключаться некуда, ему полоса
+    // не показывается. И не посреди дела: в админ-брони (внизу полоса «В админку»),
+    // при переносе и при брони кабинета под сессию из CRM — там дорога одна, назад.
+    const taskParams = new URLSearchParams(location.search);
+    const midTaskUrl = taskParams.has('linkSession') || taskParams.has('reschedule');
+    const showWorkspaceBar = hasSeveralWorkspaces(currentUser) && !showAdminStrip && !midTaskUrl;
+
     return (
         <div
             // translate="no" + className "notranslate" — без этого Google/
@@ -186,7 +197,9 @@ export function MobileLayout() {
                     // Safe-area сверху: в standalone-режиме iOS контент
                     // начинался под чёлкой (фикс 31.08, как в CRM/админ
                     // оболочках). В обычном браузере env() = 0.
-                    paddingTop: 'env(safe-area-inset-top, 0px)',
+                    // С полосой раздела отступ несёт она сама (заливает зону
+                    // чёлки своим фоном) — здесь 0, иначе он удвоится.
+                    paddingTop: showWorkspaceBar ? 0 : 'env(safe-area-inset-top, 0px)',
                     paddingBottom: 'calc(72px + env(safe-area-inset-bottom, 0px))',
                     fontFamily: FONT.sans,
                     color: COLOR.ink,
@@ -198,6 +211,8 @@ export function MobileLayout() {
                     ролей. Переключиться на десктоп можно из /m/me →
                     «Открыть десктопную версию» (escape hatch для случая
                     когда мобильная страница не покрывает функционал). */}
+                {/* Колокольчика на полосе нет: он остаётся в шапке «Сегодня». */}
+                {showWorkspaceBar && <WorkspaceBar current="cabinet" user={currentUser} />}
                 <main ref={mainRef} data-mobile-scroll style={{ flex: 1, overflow: 'auto' }}>
                     {/* G4-11: баннер «на главный экран» — не одновременно с туром,
                         а после него (тур первого входа ещё не пройден — молчим). */}

@@ -24,3 +24,17 @@ export function canUsePsyCrm(user: User | null | undefined): boolean {
 export function isBookingAdmin(user: Pick<User, 'role'> | null | undefined): boolean {
     return !!user && ADMIN_ROLES.includes((user.role || '').toLowerCase());
 }
+
+/**
+ * Кому открыта мобильная админка /m/admin (шаг 5 плана мобильной брони, 30.11).
+ *
+ * ОДНО правило входа на всё: оболочка админки, переключатель разделов
+ * (WorkspaceSwitcher) и уход из Psy-CRM. Раньше оболочка пускала по роли
+ * ИЛИ по устаревшему флагу isAdmin, а пункт «Админка» в меню Psy-CRM
+ * смотрел только на роль — человек с флагом видел админку, но не видел
+ * дороги в неё. Правила брони (отмена меньше чем за 24 часа и т. п.)
+ * по-прежнему спрашивают isBookingAdmin: флаг на них не влияет.
+ */
+export function canUseMobileAdmin(user: Pick<User, 'role' | 'isAdmin'> | null | undefined): boolean {
+    return isBookingAdmin(user) || !!user?.isAdmin;
+}

@@ -9,6 +9,7 @@ import { isMobileShellPath } from '../../utils/catalogPath';
 import { COLOR, FONT, MOTION, TEXT, WEIGHT, Z } from '../../design/tokens';
 import { Sheet } from '../ui/Sheet';
 import { Button } from '../ui/Button';
+import { CenterNotice } from './CenterNotice';
 
 /**
  * PublicHeader — одна шапка публичных страниц (волна 2, шаг 0; G1-21, G2-17).
@@ -147,6 +148,10 @@ export function PublicHeader({ subnav, sticky = true }: PublicHeaderProps) {
     };
 
     return (
+        <>
+        {/* Объявление о едином центре (01.12.2026) — над шапкой, не липкое:
+            на высоту шапки и липкие колонки страниц не влияет. */}
+        <CenterNotice />
         <header
             ref={headerRef}
             style={{
@@ -249,5 +254,6 @@ export function PublicHeader({ subnav, sticky = true }: PublicHeaderProps) {
                 </Sheet>
             )}
         </header>
+        </>
     );
 }

@@ -31,6 +31,7 @@ import { formatDateLabel, formatDayMonthShort, formatGel, formatTime } from '../
 import { formatBookingDuration } from '../../utils/bookingHelpers';
 import { Sheet } from '../../components/ui/Sheet';
 import { Button } from '../../components/ui/Button';
+import { Switch } from '../../components/ui/Switch';
 import { MobilePageHeader } from '../../components/ui/PageHeader';
 import { Field as FormField, Input, Select } from '../../components/ui/Field';
 import { markErrorToastShown, toastApiError } from '../../utils/errors';
@@ -144,7 +145,6 @@ function MobileCheckoutScreen({ startWeekly, afterBooking, startCrmClientId, onR
     const [recurUntil, setRecurUntil] = useState<string>('');
     // Блок «Повторение» свёрнут по умолчанию — раскрывается по кнопке.
     // Пришли по «Повторять каждую неделю» — сразу раскрыт: видно, сколько раз.
-    const [recurOpen, setRecurOpen] = useState(startWeekly);
 
     // Привязка брони к клиенту Psy-CRM — как в десктопном мастере. Показывается
     // только специалистам (у кого есть клиенты в CRM). Одиночная бронь просто
@@ -969,7 +969,7 @@ function MobileCheckoutScreen({ startWeekly, afterBooking, startCrmClientId, onR
                                 {/* Длинная сумма серии («2 ч бонусов + 2 ч абонемента + 10 ₾») —
                                     своей строкой под подписью, с переносом. */}
                                 <div style={{ fontSize: TEXT.body, fontWeight: 600 }}>
-                                    Итого за серию · {effectiveOccurrences} {ruPlural(effectiveOccurrences, ['встреча', 'встречи', 'встреч'])}
+                                    Итого за серию · {effectiveOccurrences} {ruPlural(effectiveOccurrences, ['бронь', 'брони', 'броней'])}
                                 </div>
                                 <div className="num" aria-live="polite" style={{ fontSize: TEXT.title, fontWeight: 600, marginTop: 2, color: quoteLoading ? COLOR.ink60 : COLOR.ink }}>
                                     {quoteReady && seriesPayText ? seriesPayText : quoteLoading ? 'Считаем…' : `≈ ${formatGel(priced.total * effectiveOccurrences)}`}
@@ -1049,17 +1049,31 @@ function MobileCheckoutScreen({ startWeekly, afterBooking, startCrmClientId, onR
                                 )}
                             </>
                         )}
-                        <FoldRow
-                            label="Повторять"
-                            value={recurSummary}
-                            open={recurOpen}
-                            onToggle={() => setRecurOpen(o => !o)}
-                            divider={availableExtras.length > 0 || !needsApplication}
-                        />
-                        {recurOpen && (
+                        {/* Шаг 3 (30.11): серия — самый частый случай (95 % будущих броней),
+                            поэтому «повторять» — видимый переключатель, а не свёрнутая строка.
+                            Включили — еженедельно на 4 раза, остальное настраивается тут же. */}
+                        <div style={{
+                            minHeight: 52, display: 'flex', alignItems: 'center', gap: 12, padding: '4px 8px 4px 16px',
+                            borderTop: (availableExtras.length > 0 || !needsApplication) ? `1px solid ${COLOR.ink10}` : 'none',
+                            fontSize: TEXT.small,
+                        }}>
+                            <Repeat size={16} aria-hidden="true" style={{ flexShrink: 0 }} />
+                            <span style={{ flex: 1, minWidth: 0, lineHeight: 1.3 }}>
+                                <span style={{ fontWeight: 600 }}>Повторять</span>
+                                <span style={{ display: 'block', color: COLOR.ink60 }}>
+                                    {recurPattern === 'once' ? 'Каждую неделю или реже — постоянная бронь' : recurSummary}
+                                </span>
+                            </span>
+                            <Switch
+                                on={recurPattern !== 'once'}
+                                label="Повторять бронь"
+                                onChange={() => setRecurPattern(recurPattern === 'once' ? 'weekly' : 'once')}
+                            />
+                        </div>
+                        {recurPattern !== 'once' && (
                             <div style={{ padding: '0 16px 14px' }}>
                                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                                    {(['once', 'weekly', 'biweekly', 'monthly'] as Array<'once' | 'weekly' | 'biweekly' | 'monthly'>).map(id => {
+                                    {(['weekly', 'biweekly', 'monthly'] as Array<'weekly' | 'biweekly' | 'monthly'>).map(id => {
                                         const active = recurPattern === id;
                                         return (
                                             <button
@@ -1068,13 +1082,13 @@ function MobileCheckoutScreen({ startWeekly, afterBooking, startCrmClientId, onR
                                                 onClick={() => setRecurPattern(id)}
                                                 style={{ ...choiceBtn(active), padding: '0 12px' }}
                                             >
-                                                {id === 'once' ? 'Разово' : RECUR_LABEL[id]}
+                                                {RECUR_LABEL[id]}
                                             </button>
                                         );
                                     })}
                                 </div>
 
-                                {recurPattern !== 'once' && (
+                                {(
                                     <div style={{ marginTop: 10 }}>
                                         {/* Mode toggle: N раз / до даты */}
                                         <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>

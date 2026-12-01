@@ -17,7 +17,7 @@ import { Sheet } from '../../components/ui/Sheet';
 import { Money } from '../../components/ui/Money';
 import { ListGroup, ListIcon, ListRow } from '../../components/ui/ListRow';
 import { ChoiceCard, ChoiceGroup } from '../../components/ui/ChoiceCard';
-import { canUsePsyCrm } from './crmAccess';
+import { canUseMobileAdmin, canUsePsyCrm } from './crmAccess';
 import { useConfirmDialog } from '../../components/ui/ConfirmDialogProvider';
 import { mapsUrl } from './bookingView';
 
@@ -65,7 +65,8 @@ export function MobileProfile() {
     };
 
     const tgConnected = !!currentUser.telegramId && /^\d+$/.test(currentUser.telegramId);
-    const isAdmin = currentUser.role === 'owner' || currentUser.role === 'senior_admin' || currentUser.role === 'admin' || currentUser.isAdmin;
+    // Одно правило входа в админку на все экраны (шаг 5) — crmAccess.ts.
+    const isAdmin = canUseMobileAdmin(currentUser);
     // CRM — по тому же правилу, что сервер (X2-ia-navigation-M3).
     const showCrm = canUsePsyCrm(currentUser);
 

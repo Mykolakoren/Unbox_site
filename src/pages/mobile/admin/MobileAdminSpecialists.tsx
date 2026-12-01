@@ -140,7 +140,7 @@ export function MobileAdminSpecialists() {
             <MobilePageHeader
                 title="Специалисты"
                 subtitle={loading ? undefined : `Анкет: ${rows.length}${pendingCount > 0 ? ` · на проверке ${pendingCount}` : ''}`}
-                fallbackTo="/m/admin/dashboard"
+                fallbackTo="/m/admin/more"
             />
             <div style={{ padding: '16px 16px 0' }}>
             {pendingCount > 0 && filter !== 'pending' && (

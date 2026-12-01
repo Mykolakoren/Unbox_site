@@ -72,7 +72,8 @@ def should_defer_charge(b: Booking) -> bool:
     return h > DEFER_WINDOW_HOURS
 
 
-def find_due_pending(session: Session, *, lookahead_hours: float = 24.0) -> list[Booking]:
+def find_due_pending(session: Session, *, lookahead_hours: float = 24.0,
+                     paused: Optional[list] = None) -> list[Booking]:
     """Return confirmed `pending` bookings whose start is within the next
     `lookahead_hours`. The cron typically passes 24 — meaning "anything that
     has crossed the T-24h gate".
@@ -92,11 +93,24 @@ def find_due_pending(session: Session, *, lookahead_hours: float = 24.0) -> list
     ).all()
     cutoff = tbilisi_now() + timedelta(hours=lookahead_hours)
     out: list[Booking] = []
+    # 01.12.2026 (владелец: «пауза списаний» по Абусеридзе). Центр на дату брони
+    # уже не работает (Location.open_until), а бронь в нём осталась — за кабинет,
+    # который Unbox в этот день не сдаёт, деньги и часы абонемента не берём: в
+    # первый же день после закрытия сайт списал так 211 ₾ у пяти человек. Бронь
+    # остаётся «ожидает списания»: перенесут её в работающий центр — спишется
+    # как обычно, отменят — возвращать нечего.
+    from app.services.location_dates import closure_reason
     for b in candidates:
         start = booking_start_dt_tbilisi(b)
         if start is None:
             continue
         if start <= cutoff:
+            if closure_reason(session, b.resource_id, b.date) is not None:
+                # Сколько броней пауза держит — в ответ крона: опечатка в дате
+                # закрытия любого центра иначе тихо остановила бы все списания по нему.
+                if paused is not None:
+                    paused.append(b)
+                continue
             out.append(b)
     # Charge nearer-due first so cron iteration latency hurts the right rows.
     out.sort(key=lambda b: booking_start_dt_tbilisi(b) or datetime.max)
@@ -360,6 +374,84 @@ def undo_early_charge(session: Session, b: Booking, owner: Optional[User], actor
     return res
 
 
+def undo_closed_center_charge(session: Session, b: Booking, actor: Optional[User] = None, *, note: str) -> dict:
+    """Центр закрылся, а бронь в нём крон успел списать — вернуть деньги и снова
+    поставить бронь «ожидает списания» (владелец 01.12.2026: пауза списаний по
+    Абусеридзе и возврат списанных 211 ₾).
+
+    Почему не «снять списание» (waive): та метка запрещает перенос брони, а при
+    ручной правке оставила бы её бесплатной и в работающем центре. Здесь бронь
+    возвращается ровно в то состояние, в каком она была до крона — как остальные
+    брони закрытого центра: перенесут в работающий — спишется как обычно,
+    отменят — возвращать нечего. Пока центр закрыт, крон её не возьмёт
+    (find_due_pending).
+
+    Только простой случай, который и случился: оплата с баланса без часов
+    абонемента и бонусов. Остальное — отказ с причиной, деньги не трогаем.
+    Замки: бронь, потом клиент (как у крона). Не коммитит.
+    """
+    res = {"undone": False, "reason": "", "money": 0.0}
+    from app.services.location_dates import closure_reason
+    session.flush()
+    locked = session.exec(
+        select(Booking).where(Booking.id == b.id).with_for_update()
+        .execution_options(populate_existing=True)
+    ).one_or_none()
+    if locked is None or locked.payment_status != "paid" or (locked.status or "") != "confirmed":
+        res["reason"] = "not_paid"
+        return res
+    b = locked
+    if closure_reason(session, b.resource_id, b.date) is None:
+        res["reason"] = "center_open"
+        return res
+    if (b.payment_method or "balance").lower() != "balance" or float(b.hours_deducted or 0) > 0:
+        res["reason"] = "method"
+        return res
+    owner = session.exec(
+        select(User).where(User.id == b.user_uuid).with_for_update()
+        .execution_options(populate_existing=True)
+    ).first() if b.user_uuid else None
+    if owner is None:
+        res["reason"] = "no_owner"
+        return res
+    # Только явно записанная сумма списания: у брони без неё мы не знаем, сколько
+    # взял крон, — вернуть «цену брони» значило бы выдать деньги из воздуха.
+    money = round(float(b.charge_amount or 0), 2)
+    if money < 0.01:
+        res["reason"] = "nothing_charged"
+        return res
+    # Сверка с лентой, как в undo_early_charge: по брони реально снято не меньше,
+    # чем возвращаем (списания минус уже возвращённое).
+    from app.models.balance_ledger import BalanceLedger
+    net = -sum(float(r.delta) for r in session.exec(
+        select(BalanceLedger).where(BalanceLedger.ref_type == "booking", BalanceLedger.ref_id == str(b.id))
+    ).all())
+    if net + 0.01 < money:
+        res["reason"] = "ledger_mismatch"
+        return res
+    wallet.credit(session, owner, money, reason="booking_charge_revert", description=note.strip(),
+                  ref_type="booking", ref_id=str(b.id), actor=actor)
+    b.payment_status = "pending"
+    b.charged_at = None
+    b.charge_amount = None
+    b.updated_at = datetime.now()
+    session.add(b)
+    try:
+        from app.services.timeline import timeline_service
+        timeline_service.log_event(
+            session=session, actor_id=(actor.id if actor else owner.id),
+            actor_role=(actor.role if actor else "system"), target_id=str(b.id), target_type="booking",
+            event_type="booking_charge_reverted",
+            description=f"{note.strip()} ({money:g} ₾)",
+            metadata={"money": money, "method": "balance", "why": "closed_center"},
+            commit=False,
+        )
+    except Exception:  # noqa: BLE001 — журнал не валит возврат
+        logger.exception("[undo_closed_center_charge] timeline failed for %s", b.id)
+    res.update(undone=True, reason="undone", money=money)
+    return res
+
+
 def settle_pending_charge(session: Session, b: Booking, *, respect_window: bool = False) -> Tuple[bool, str]:
     """Apply the deferred charge to a `pending` booking.
 
@@ -407,6 +499,13 @@ def settle_pending_charge(session: Session, b: Booking, *, respect_window: bool 
     # не списываем (ревизия денег 12.10; выборка крона — только confirmed).
     if respect_window and ((b.status or "") != "confirmed" or should_defer_charge(b)):
         return False, "not_due"
+    # 01.12.2026: центр на дату брони закрыт — крон за неё не берёт (см.
+    # find_due_pending). Здесь та же проверка второй раз: новый вызов списания
+    # «по расписанию» не должен обойти паузу, забыв про выборку.
+    if respect_window:
+        from app.services.location_dates import closure_reason
+        if closure_reason(session, b.resource_id, b.date) is not None:
+            return False, "center_closed"
 
     # Строка клиента под замком (ревизор денег 09.10): крон, «Снять паузу»
     # админа и бронь клиента в ту же секунду иначе затирают пул часов /

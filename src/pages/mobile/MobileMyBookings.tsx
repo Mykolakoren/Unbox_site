@@ -47,6 +47,8 @@ export function MobileMyBookings() {
     const [openBooking, setOpenBooking] = useState<BookingHistoryItem | null>(null);
     // Свайп «Отменить» — сразу шаг «Отменить бронь?» (ревью №15).
     const [openMode, setOpenMode] = useState<'view' | 'confirmCancel'>('view');
+    // Ссылка из напоминания бота «бронь заканчивается»: сразу спросить про продление.
+    const [openExtend, setOpenExtend] = useState(false);
     const open = (b: BookingHistoryItem, mode: 'view' | 'confirmCancel' = 'view') => { setOpenMode(mode); setOpenBooking(b); };
     // Подтверждение постановки на пересдачу: свайп — жест лёгкий, а действие
     // денежное (если слот заберут, вернётся 50%). «Отменить» подтверждение уже
@@ -102,6 +104,40 @@ export function MobileMyBookings() {
         next.delete('series');
         setSearchParams(next, { replace: true });
     }, [seriesParam, bookings, searchParams, setSearchParams]);
+
+    // /m/bookings?tab=series — сразу вкладка «Серии» (строка «Ещё N серий» на «Сегодня»).
+    const tabParam = searchParams.get('tab');
+    useEffect(() => {
+        if (!tabParam) return;
+        if (tabParam === 'series' || tabParam === 'past' || tabParam === 'upcoming') setTab(tabParam);
+        const next = new URLSearchParams(searchParams);
+        next.delete('tab');
+        setSearchParams(next, { replace: true });
+    }, [tabParam, searchParams, setSearchParams]);
+
+    // Ссылка на конкретную бронь из сообщений бота (шаг 4, 30.11):
+    // /m/bookings?open=<id> открывает её шторку, &do=extend — сразу с вопросом
+    // «Продлить на 30 минут?» (сама шторка покажет цену и спросит подтверждение).
+    // Чужую или несуществующую бронь по ссылке не открыть: ищем только среди своих.
+    const openParam = searchParams.get('open');
+    useEffect(() => {
+        if (!openParam || !loaded || !currentUser) return;
+        const found = bookings.find(b => b.id === openParam
+            && (b.userId === currentUser.email || (b as any).userUuid === currentUser.id));
+        if (found) {
+            const startsAt = bookingStartDate(found);
+            setTab(found.status === 'cancelled' || (startsAt && startsAt.getTime() + (found.duration ?? 60) * 60000 < Date.now()) ? 'past' : 'upcoming');
+            setOpenExtend(searchParams.get('do') === 'extend');
+            setOpenMode('view');
+            setOpenBooking(found);
+        } else {
+            toast.info('Бронь не найдена — возможно, её отменили или перенесли.');
+        }
+        const next = new URLSearchParams(searchParams);
+        next.delete('open');
+        next.delete('do');
+        setSearchParams(next, { replace: true });
+    }, [openParam, loaded, bookings, currentUser, searchParams, setSearchParams]);
 
     const myBookings = useMemo(() => {
         if (!currentUser) return [];
@@ -296,7 +332,8 @@ export function MobileMyBookings() {
                     key={`${openBooking.id}-${openMode}`}
                     booking={openBooking}
                     initialMode={openMode}
-                    onClose={() => { setOpenBooking(null); setOpenMode('view'); }}
+                    autoExtend={openExtend}
+                    onClose={() => { setOpenBooking(null); setOpenMode('view'); setOpenExtend(false); }}
                 />
             )}
 

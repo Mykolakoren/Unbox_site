@@ -377,9 +377,19 @@ def test_i_gate_reads_body_without_json_header():
     from app.core import security
     from app.db.session import get_session
     from app.main import app
+    from app.models.user import User
     eng = _engine()
     with Session(eng) as s:
         _fill(s)
+        # Проверка идёт по НАСТОЯЩИМ часам. Отказ «UNBOX 99» получает действующий админ
+        # чужого филиала — и только если турникет прочитал кабинет из тела запроса. У Лизы
+        # в данных «только просмотр» с 01.12.2026: с этого дня она получала другой отказ
+        # (не зависящий от тела), и проверка упала 01.12, ничего не проверив. Здесь
+        # отодвигаем ей «только просмотр» в далёкое будущее — сторож не зависит от календаря.
+        liza = s.get(User, LIZA)
+        liza.view_only_from = "2999-01-01"
+        s.add(liza)
+        s.commit()
 
     def _sess():
         with Session(eng) as s:

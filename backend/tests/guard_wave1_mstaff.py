@@ -186,11 +186,22 @@ def test_sheets_on_shared_sheet():
 
 
 def test_shell_header_targets_and_no_dead_desktop_button():
-    for rel in ("src/pages/mobile/crm/MobileCrmLayout.tsx", "src/pages/mobile/admin/MobileAdminLayout.tsx"):
+    # 30.11 (шаг 5: общая навигация): кнопка раздела в шапке и дорога в «Мой кабинет» —
+    # в общем WorkspaceBar (src/pages/mobile/WorkspaceSwitcher.tsx), один на все оболочки.
+    # Правило то же: цель касания не меньше 44 px, никакой стрелки 28×28, выход в «Мой
+    # кабинет» подписан словами. Оболочки обязаны показывать именно общую полосу.
+    bar = _code(ROOT / "src/pages/mobile/WorkspaceSwitcher.tsx")
+    assert "minHeight: 44, minWidth: 44" in bar, "кнопка раздела в шапке меньше 44 px"
+    assert "width: 28, height: 28" not in bar, "в шапке снова стрелка 28×28"
+    assert "<button" in bar and "{label}" in bar and "<ChevronDown" in bar, "кнопка раздела без подписи — снова голая стрелка"
+    spaces = _code(ROOT / "src/pages/mobile/workspaces.ts")
+    assert "{ id: 'cabinet', label: 'Мой кабинет'," in spaces and "to: '/m' }" in spaces, \
+        "из шапки рабочего места нет подписанного выхода в «Мой кабинет»"
+    for rel, current in (("src/pages/mobile/crm/MobileCrmLayout.tsx", "crm"),
+                         ("src/pages/mobile/admin/MobileAdminLayout.tsx", "admin")):
         code = _code(ROOT / rel)
-        assert "minHeight: 44, minWidth: 44" in code, f"{rel}: кнопка «Кабинет» в шапке меньше 44 px"
+        assert "<WorkspaceBar" in code and f'current="{current}"' in code, f"{rel}: шапка не на общем переключателе разделов"
         assert "width: 28, height: 28" not in code, f"{rel}: снова стрелка 28×28"
-        assert 'aria-label="Мой кабинет"' in code
     crm = _code(ROOT / "src/pages/mobile/crm/MobileCrmLayout.tsx")
     assert "sessionStorage.setItem('forceDesktop'" not in crm, \
         "вернулась мёртвая кнопка «десктоп» (App.tsx не читает sessionStorage.forceDesktop)"

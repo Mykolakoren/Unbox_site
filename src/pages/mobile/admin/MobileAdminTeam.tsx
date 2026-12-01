@@ -99,7 +99,7 @@ export function MobileAdminTeam() {
             <MobilePageHeader
                 title="Команда"
                 subtitle={loading ? undefined : `${members.length} ${plural(members.length, 'сотрудник', 'сотрудника', 'сотрудников')} · на сайте ${visible}`}
-                fallbackTo="/m/admin/dashboard"
+                fallbackTo="/m/admin/more"
             />
             <div style={{ padding: '16px 16px 0' }}>
 

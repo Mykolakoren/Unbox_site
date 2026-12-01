@@ -32,7 +32,7 @@ import { ruCountWord, ruPlural } from '../../utils/plural';
 import { ExtendBookingModal, AddExtrasModal } from '../../components/admin/BookingTodayEditModals';
 import { subscriptionLifecycle } from '../../utils/subscription';
 import { statusLabel } from '../../design/statuses';
-import { hasPermission } from '../../utils/permissions';
+import { hasPermission, isViewOnlyStaff } from '../../utils/permissions';
 import { useRecentWeeklyRebates } from '../../hooks/useRecentWeeklyRebates';
 import { weeklyRebateNote, rebateRowsOnce } from '../../utils/weeklyRebateNote';
 import { toastApiError } from '../../utils/errors';
@@ -440,7 +440,12 @@ export function AdminBookings() {
     // (только computeDueByBooking + раскладка ленты applyAllocation, 03.10;
     // своих формул нет).
     const allocIndex = useAllocationIndex(users, bookings);
+    const moneyHidden = useUserStore(s => isViewOnlyStaff(s.currentUser));
     const dueMap = useMemo(() => {
+        // «Только просмотр» (01.12.2026): балансы клиентов такому администратору сервер
+        // не отдаёт, и экран посчитал бы каждую бронь «к оплате» — ложная тревога.
+        // Денежных меток у него нет вовсе.
+        if (moneyHidden) return new Map<string, DueInfo>();
         const bal = new Map<string, number>();
         for (const u of users) {
             const v = Number((u as any).balance ?? 0);
@@ -449,7 +454,7 @@ export function AdminBookings() {
         }
         const balanceOf = (uid: string) => (bal.has(uid) ? bal.get(uid)! : null);
         return applyAllocation(computeDueByBooking(bookings, balanceOf), bookings, allocIndex, balanceOf);
-    }, [bookings, users, allocIndex]);
+    }, [bookings, users, allocIndex, moneyHidden]);
 
     // Недельная скидка с последнего понедельника — та же метка, что в «Сегодня»
     // (ревизия 02.10): один раз на клиента, у его первой брони в списке.
@@ -656,6 +661,7 @@ function GridHouseAdminBookings(props: GHAdminBookingsProps) {
     // «Чем оплачено» (06.10): наличные в кассу / на счёт / абонемент / в долг —
     // с сервера по раскладке ленты, только для видимых строк.
     const storeUsers = useUserStore(s => s.users);
+    const moneyHiddenList = useUserStore(s => isViewOnlyStaff(s.currentUser));
     const visibleIds = useMemo(() => visible.map(b => b.id), [visible]);
     const paidVia = usePaidVia(visibleIds, storeUsers, bookings);
 
@@ -1061,7 +1067,9 @@ function GridHouseAdminBookings(props: GHAdminBookingsProps) {
                                 );
                             })}
                         </div>
-                        {/* «Оплачено сегодня» (08.10) */}
+                        {/* «Оплачено сегодня» (08.10). У «только просмотра» кнопки нет: сверка
+                            кассы — деньги, сервер ему её не отдаёт (01.12.2026). */}
+                        {!moneyHiddenList && (
                         <div data-paid-today-filter style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', border: `1px solid ${GH.ink}`, borderTop: 'none', padding: '6px 8px' }}>
                             <button
                                 type="button"
@@ -1094,6 +1102,7 @@ function GridHouseAdminBookings(props: GHAdminBookingsProps) {
                                 </span>
                             )}
                         </div>
+                        )}
                     </div>
 
                     {filteredBookings.length === 0 ? (

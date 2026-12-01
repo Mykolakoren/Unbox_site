@@ -30,6 +30,7 @@ const SPECIALIZATION_SUGGESTIONS = [
 const ONLINE_FLAG = 'ONLINE';
 const OFFLINE_LEGACY = ['OFFLINE', 'OFFLINE_ROOM', 'OFFLINE_CAPSULE'];
 const LOCATION_OPTIONS = [
+    { value: 'OFFLINE_UNBOX_99',   id: 'unbox_99',   label: 'UNBOX 99',   address: 'Парнаваз Мепе 99' },
     { value: 'OFFLINE_UNBOX_ONE',  id: 'unbox_one',  label: 'Unbox One',  address: 'Палиашвили 4' },
     { value: 'OFFLINE_UNBOX_UNI',  id: 'unbox_uni',  label: 'Unbox Uni',  address: 'Тбел Абусеридзе 38' },
     { value: 'OFFLINE_NEO_SCHOOL', id: 'neo_school', label: 'Neo School', address: 'Сулаберидзе 80' },

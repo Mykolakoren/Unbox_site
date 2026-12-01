@@ -152,7 +152,7 @@ def test_one_word_for_pending_approval():
 def test_inbox_counter_on_load():
     lay = _code(MA + "MobileAdminLayout.tsx")
     eff = lay[lay.index("const onInbox = location.pathname.startsWith('/m/admin/inbox');"):]
-    eff = eff[:eff.index("}, [currentUser, isAdmin, location.pathname, requestsTick]);")]
+    eff = eff[:eff.index("}, [currentUser, isAdmin, viewOnly, location.pathname, requestsTick]);")]
     assert eff.index("Promise.allSettled([") < eff.index("requestsAt.current = Date.now();"), \
         "отметка времени снова до запроса — первый отменённый запрос глушит второй на минуту"
     assert "let alive = true;" not in eff, "флаг alive снова выбрасывает ответ при перезапуске эффекта"

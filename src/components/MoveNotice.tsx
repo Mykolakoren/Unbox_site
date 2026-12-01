@@ -3,22 +3,25 @@ import { createPortal } from 'react-dom';
 import { MapPin } from 'lucide-react';
 import { useUserStore } from '../store/userStore';
 import { COLOR, FONT, RADIUS, TEXT, Z } from '../design/tokens';
+import { CENTER_NOTICE_UNTIL, UNBOX_99_ADDRESS, UNBOX_99_MAP_URL } from '../utils/centerNotice';
 
 /**
- * Обязательное сообщение о переезде (владелец 21.11.2026).
+ * Обязательное сообщение о переезде (владелец 21.11.2026; текст 01.12.2026).
  *
- * Оба старых центра закрываются (Палиашвили — последний день 29.11,
- * Абусеридзе — 30.11), с 30.11 работает UNBOX 99 на Парнаваз Мепе. Люди
+ * С 1 декабря центр один — UNBOX 99 на Парнаваз Мепе; Палиашвили и Абусеридзе
+ * закрыты («с сегодняшнего дня мы закрыли Uni», владелец 01.12). Люди
  * продолжали ставить брони в старые центры на декабрь, поэтому каждый, кто
  * открыл сайт под своим аккаунтом, один раз видит это окно и закрывает его
  * кнопкой «Понятно» — крестика и закрытия по фону нет.
  *
  * Отметка «прочитал» хранится на устройстве отдельно для каждого аккаунта.
- * После SHOW_UNTIL окно больше не показывается — переезд закончен.
- * Карты прохода пока не прикладываем: владелец пришлёт их ближе к концу ноября.
+ * Ключ отметки новый (…_2026_12): в ноябре окно говорило «переезжаем», теперь
+ * «переехали, старые центры закрыты» — это увидит и тот, кто ноябрьское закрыл.
+ * После SHOW_UNTIL окно больше не показывается. Гостям то же самое говорит
+ * полоса над шапкой (components/public/CenterNotice.tsx).
  */
-const ACK_KEY = 'unbox_move_notice_2026_11';
-const SHOW_UNTIL = '2026-12-15';
+const ACK_KEY = 'unbox_move_notice_2026_12';
+const SHOW_UNTIL = CENTER_NOTICE_UNTIL;
 const VALENTINA_TG = 'HHValentinaHH';
 
 function alreadySeen(userId: string): boolean {
@@ -79,27 +82,27 @@ export function MoveNotice() {
                         <MapPin size={20} />
                     </span>
                     <h2 id="move-notice-title" style={{ fontSize: TEXT.title, fontWeight: 600, lineHeight: 1.2, margin: 0 }}>
-                        Unbox переезжает
+                        Unbox переехал
                     </h2>
                 </div>
 
                 <div style={{ fontSize: TEXT.body, lineHeight: 1.5, display: 'grid', gap: 10 }}>
                     <p style={{ margin: 0 }}>
-                        С <b>30 ноября</b> мы работаем в новом центре <b>UNBOX 99</b>: Батуми, Парнаваз Мепе, 99.
+                        С <b>1 декабря</b> мы работаем в одном центре — <b>UNBOX 99</b>: Батуми, {UNBOX_99_ADDRESS}.{' '}
+                        <a
+                            href={UNBOX_99_MAP_URL}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            style={{ color: COLOR.accentInk, fontWeight: 600, textDecoration: 'underline', whiteSpace: 'nowrap' }}
+                        >
+                            Открыть на карте
+                        </a>
                     </p>
                     <p style={{ margin: 0 }}>
-                        Последний день на Палиашвили — 29 ноября, на Абусеридзе — 30 ноября.
-                        На более поздние даты старые кабинеты уже не бронируются: выбирайте UNBOX 99.
+                        Центры на Палиашвили и на Абусеридзе закрыты, кабинеты в них больше не бронируются.
                     </p>
                     <p style={{ margin: 0 }}>
-                        По броням, которые уже стоят в старых центрах на декабрь, с вами свяжется
-                        администратор Валентина.
-                    </p>
-                    <p style={{ margin: 0, color: COLOR.ink60 }}>
-                        Подробности и схему прохода пришлём ближе к концу ноября.
-                    </p>
-                    <p style={{ margin: 0 }}>
-                        Все вопросы о работе в новом центре — Валентине в Telegram:{' '}
+                        Осталась бронь в старом центре или есть вопрос — напишите администратору Валентине в Telegram:{' '}
                         <a
                             href={`https://t.me/${VALENTINA_TG}`}
                             target="_blank"

@@ -584,11 +584,19 @@ def test_layout_gates_without_render_navigate():
     assert "if (!isAdmin) return <Navigate to=\"/m\" replace />;" in a
     # 09.11 (ревью admin-ux №5): отметка времени — только после ответа, иначе первый
     # отменённый запрос блокировал второй на минуту и число на «Заявках» не появлялось.
-    assert "if (!currentUser || !isAdmin) return;\n        const onInbox = location.pathname.startsWith('/m/admin/inbox');" in a
+    # 01.12.2026: администратору «только просмотр» счётчик заявок не нужен — сервер ему откажет.
+    assert "if (!currentUser || !isAdmin || viewOnly) return;\n        const onInbox = location.pathname.startsWith('/m/admin/inbox');" in a
     assert a.index("requestsAt.current = Date.now();") > a.index("Promise.allSettled(["), "отметка времени снова до запроса"
     assert "navigate('/m', { replace: true });\n        return null;" not in a
     c = _src("src/pages/mobile/crm/MobileCrmLayout.tsx")
-    assert "return <Navigate to={isBookingAdmin(currentUser) ? '/m/admin' : '/m'} replace />;" in c
+    # 30.11 (шаг 5: общая навигация): правило то же — уводим через <Navigate>, админа в
+    # админку, остальных на /m. «Админ ли» теперь спрашивает одна функция на все оболочки
+    # (crmAccess.canUseMobileAdmin = роль ИЛИ устаревший флаг, как всегда пускала сама админка).
+    assert "return <Navigate to={canUseMobileAdmin(currentUser) ? '/m/admin' : '/m'} replace />;" in c
+    assert "navigate('/m', { replace: true });\n        return null;" not in c
+    acc = _src("src/pages/mobile/crmAccess.ts")
+    assert "export function canUseMobileAdmin(" in acc and "return isBookingAdmin(user) || !!user?.isAdmin;" in acc
+    assert "const isAdmin = canUseMobileAdmin(currentUser);" in a, "оболочка админки пускает не по общему правилу"
 
 
 def test_requests_badge_refresh():

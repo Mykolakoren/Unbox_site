@@ -246,15 +246,32 @@ def test_confirm_on_disable_not_enable():
 
 def test_shell_switcher_links_and_badge():
     lay = _strip_comments(_m("MobileAdminLayout.tsx"))
-    assert "Админка" in lay and "ChevronDown" in lay, "нет переключателя «Админка ▾»"
-    assert "'/m/admin/crm'" in lay and "'/m/admin/access-rights'" in lay
-    assert "badge={requests" in lay, "нет счётчика на вкладке «Заявки»"
+    # 30.11 (шаг 5: общая навигация): правила те же, код переехал.
+    #   • «Админка ▾» — общий WorkspaceBar (src/pages/mobile/WorkspaceSwitcher.tsx), а не своя шторка.
+    #   • «CRM клиентов» и «Права доступа» — строками экрана «Ещё» (раньше — в шторке «Админка ▾»
+    #     и в списке внизу «Сегодня»).
+    #   • Счётчик заявок — на вкладке «Ещё» (вкладки «Заявки» больше нет).
+    #   • Кого пускает оболочка: те же роли owner / senior_admin / admin ИЛИ устаревший флаг isAdmin,
+    #     но одной функцией crmAccess.canUseMobileAdmin вместо выражения на четыре строки.
+    mobile = ADMIN_M.parent
+    bar = _strip_comments((mobile / "WorkspaceSwitcher.tsx").read_text(encoding="utf-8"))
+    assert '<WorkspaceBar\n                    current="admin"' in lay, "нет переключателя «Админка ▾»"
+    assert "<ChevronDown" in bar and "{ id: 'admin', label: 'Админка'," in _strip_comments(
+        (mobile / "workspaces.ts").read_text(encoding="utf-8")), "нет переключателя «Админка ▾»"
+    more = _strip_comments(_m("MobileAdminMore.tsx"))
+    assert 'to="/m/admin/crm"' in more, "из «Ещё» не попасть в CRM клиентов"
+    assert 'to="/m/admin/access-rights"' in more, "из «Ещё» не попасть в «Права доступа»"
+    assert '<Route path="more" element={<MobileAdminMore />} />' in _read("src/App.tsx"), "у экрана «Ещё» нет маршрута"
+    assert 'label="Ещё" tourId="tab-admin-more" badge={requests' in lay, "нет счётчика заявок на вкладке «Ещё»"
     assert "window.scrollTo(0, saved ?? 0)" in lay, "нет сброса прокрутки при смене экрана"
-    # Проверка ролей в оболочке — как была.
-    assert ("currentUser.role === 'owner'\n        || currentUser.role === 'senior_admin'\n"
-            "        || currentUser.role === 'admin'\n        || currentUser.isAdmin") in lay
-    dash = _m("MobileAdminDashboard.tsx")
-    assert 'to="/m/admin/crm"' in dash, "с «Сегодня» не попасть в CRM клиентов"
+    # Проверка ролей в оболочке — как была (те же три роли или флаг), одной функцией.
+    assert "const isAdmin = canUseMobileAdmin(currentUser);" in lay
+    access = _strip_comments((mobile / "crmAccess.ts").read_text(encoding="utf-8"))
+    assert "return isBookingAdmin(user) || !!user?.isAdmin;" in access
+    assert "return !!user && ADMIN_ROLES.includes((user.role || '').toLowerCase());" in access
+    roles = re.search(r"export const ADMIN_ROLES = \[([^\]]*)\]", _read("src/utils/permissions.ts")).group(1)
+    assert set(re.findall(r"'([a-z_]+)'", roles)) == {"owner", "senior_admin", "admin"}, \
+        f"в админку на телефоне пускают не те роли: {roles}"
     inbox = _m("MobileAdminInbox.tsx")
     assert "Специалисты на проверке" in inbox
 

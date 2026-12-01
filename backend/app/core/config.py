@@ -64,6 +64,20 @@ class Settings(BaseSettings):
     # сюда — только telegram_id админов. Читать через settings, не os.getenv.
     TELEGRAM_HOT_BOOKING_DM_IDS: Optional[str] = None
 
+    # Напоминания о брони, которые помогают (шаг 4 плана мобильной брони, 28.11;
+    # services/booking_reminders.py). Оба ВЫКЛЮЧЕНЫ, пока владелец не утвердит
+    # тексты: включаются строкой в backend/.env и перезапуском сервиса.
+    #   DAY — утром накануне одно сообщение про все брони человека на завтра
+    #         (до какого часа отмена с возвратом) с кнопками-ссылками на сайт;
+    #   END — за 5–15 минут до конца брони, если следующие 30 минут в кабинете
+    #         свободны: «можно продлить».
+    # Шлёт их та же ручка /telegram/send-reminders (крон каждые 10 минут).
+    BOOKING_REMINDER_DAY_ENABLED: bool = False
+    BOOKING_REMINDER_END_ENABLED: bool = False
+    # Адрес сайта для ссылок и кнопок в сообщениях. Новый код берёт адрес только
+    # отсюда; в старых сообщениях он пока вписан строкой «https://unbox.com.ge».
+    SITE_URL: str = "https://unbox.com.ge"
+
     # First Superuser (for auto-creation on deploy) — MUST be overridden via
     # env vars in production. The literal "CHANGE_ME_ON_FIRST_DEPLOY" default
     # trips the guard in db.init_data so the seed is skipped if it leaks through.

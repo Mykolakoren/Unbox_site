@@ -99,6 +99,14 @@ CHECKS: list[Check] = [
               AND b.payment_status = 'pending'
               AND (b.date + (split_part(b.start_time, ':', 1) || ' hours')::interval)
                   < (now() AT TIME ZONE 'UTC' + interval '4 hours')
+              -- 01.12.2026: бронь в центре, закрытом на её дату, крон не списывает
+              -- нарочно (пауза, billing_defer.find_due_pending) — это не «откатал
+              -- бесплатно», а кабинет, который Unbox в этот день не сдавал.
+              AND NOT EXISTS (
+                  SELECT 1 FROM resource r JOIN location l ON l.id = r.location_id
+                  WHERE r.id = b.resource_id AND l.open_until IS NOT NULL
+                    AND b.date::date > left(l.open_until::text, 10)::date
+              )
             ORDER BY b.date
         """,
     ),

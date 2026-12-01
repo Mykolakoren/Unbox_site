@@ -201,7 +201,9 @@ function EntryCard({ entry, inShell, onRemove }: {
     const goToBook = () => {
         if (inShell) {
             // В приложении — «Свободно» на этот день.
-            navigate(`/m/find?date=${encodeURIComponent(entry.date)}`);
+            // Только день: дата подписки приходит с временем («2026-12-01T00:00:00»), а
+            // «Свободно» ждёт ГГГГ-ММ-ДД — иначе открывался сегодняшний день (30.11).
+            navigate(`/m/find?date=${encodeURIComponent(String(entry.date).slice(0, 10))}`);
             return;
         }
         // Drop the user straight on the chessboard at the right date with the

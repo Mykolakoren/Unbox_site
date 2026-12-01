@@ -1,6 +1,7 @@
 import type { BookingHistoryItem } from '../../store/types';
 import { formatGel } from '../../utils/format';
 import { fmtHours } from '../../utils/paymentPriority';
+import { hoursUntilBookingStart } from '../../utils/subscription';
 
 /**
  * Честные подписи о возвратах (ревью клиентской части 09.11, №2, №7, №10).
@@ -163,3 +164,55 @@ export function cancellationReasonText(b: BookingHistoryItem): string | null {
  * месте кнопки «Пересдать» (шторка брони, компьютерная «Мои бронирования»).
  */
 export const RE_RENT_TOO_EARLY_HINT = 'Больше суток до начала — отмените бронь, деньги вернутся полностью';
+
+/* ── «Пропустить» (шаг 3 плана мобильной брони, 30.11) ──
+ * Пропуск — это обычная отмена нескольких броней сразу (решение владельца 28.11:
+ * те же правила возврата, без новых льгот). Сервер предпросмотра не даёт, поэтому
+ * до нажатия честно говорим словами то, что сделает отмена, — тем же зеркалом
+ * refundParts, что и остальные подписи. */
+
+export interface SkipPreview {
+    /** Можно ли отменить эту бронь сейчас (клиенту — только раньше чем за сутки). */
+    allowed: boolean;
+    /** Что будет с оплатой: «Вернём 20 ₾ на баланс», «Не спишем 20 ₾», причина отказа. */
+    text: string;
+    /** Составляющие для итоговой строки. */
+    money: number;
+    subHours: number;
+    bonusHours: number;
+    /** Бронь ещё не оплачена: ничего не возвращаем — просто не спишем. */
+    pending: boolean;
+}
+
+/** Что будет, если пропустить (отменить) эту бронь. `canCancelLate` — админ со своей бронью. */
+export function skipPreview(b: BookingHistoryItem, canCancelLate = false): SkipPreview {
+    const none = { money: 0, subHours: 0, bonusHours: 0, pending: false };
+    // Заявку «на подтверждении» человек снимает в любой момент — как на сервере.
+    const late = hoursUntilBookingStart(b) < 24 && b.status !== 'pending_approval';
+    if (late && !canCancelLate) {
+        return { allowed: false, text: 'Меньше суток до начала — отменить нельзя. Можно пересдать: предложить это время другим', ...none };
+    }
+    const { parts, notCharged } = refundParts(b, 1);
+    const txt = partsText(parts);
+    const base = { money: parts.money, subHours: parts.subH, bonusHours: parts.bonusH, pending: notCharged };
+    const back = txt.length > 0 ? `Вернём ${txt.join(' и ')}` : '';
+    if (notCharged) {
+        // Сумму не называем: «не спишем 20 ₾» читали как скидку или возврат.
+        const tail = b.paymentMethod === 'subscription' ? 'Часы абонемента не спишутся' : 'Оплата ещё не списана — и не спишется';
+        if (b.paymentMethod === 'bonus' && back) return { allowed: true, text: back, ...base };
+        return { allowed: true, text: back ? `${back}. ${tail}` : tail, ...base };
+    }
+    if (back) return { allowed: true, text: back, ...base };
+    return { allowed: true, text: 'Бронь бесплатная — возвращать нечего', ...base };
+}
+
+/** Итог по выбранным броням: «Вернём 40 ₾ на баланс и 2 ч в абонемент. За остальные оплата ещё не списана — и не спишется.» */
+export function skipTotalText(previews: SkipPreview[]): string {
+    const sum = (pick: (p: SkipPreview) => number) => round2(previews.reduce((acc, p) => acc + pick(p), 0));
+    const back = partsText({ bonusH: sum(p => p.bonusHours), subH: sum(p => p.subHours), money: sum(p => p.money) });
+    const pending = previews.filter(p => p.pending).length;
+    if (back.length > 0) {
+        return `Вернём ${back.join(' и ')}.` + (pending > 0 ? ' За остальные оплата ещё не списана — и не спишется.' : '');
+    }
+    return pending > 0 ? 'Оплата за эти брони ещё не списана — и не спишется.' : 'Возвращать нечего: эти брони бесплатные.';
+}

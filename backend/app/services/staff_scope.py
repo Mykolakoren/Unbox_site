@@ -17,6 +17,12 @@
 3. «Только просмотр» — ``User.view_only_from``. С этой даты администратор видит
    админку, но менять может только своё: свои брони, профиль, свою Psy-CRM.
 
+С 01.12.2026 (решение владельца: «только просмотр и только информации о бронях,
+финансы скрываем и всё остальное тоже») правило 3 закрывает и ЧТЕНИЕ: такой
+администратор видит расписание броней и своё личное, а кассу, отчёты, карточки
+клиентов, задачи и остальные разделы админки сервер ему не отдаёт
+(``read_refusal``; список людей — без денег и контактов, ``mask_user_for_view_only``).
+
 Правила 2 и 3 проверяет один «турникет» — ``write_refusal``. Он стоит на входе
 всего API (api/staff_guard.py) и смотрит только на изменяющие запросы. Почему
 не в каждой ручке: изменяющих ручек 134, многие проверяют лишь роль — в каждой
@@ -57,6 +63,11 @@ _ADMIN_BOOKING_ACTIONS = ("/price", "/bonus-hour", "/approve", "/reject",
 # Действия со своей бронью, которые не трогают ни время, ни деньги.
 _HARMLESS_OWN_ACTIONS = ("/link-client", "/dismiss-end-reminder")
 
+VIEW_ONLY_READ_TEXT = (
+    "У вас доступ только к расписанию броней. Остальные разделы закрыты — "
+    "обратитесь к действующему администратору."
+)
+
 LATE_TEXT = (
     "У вас доступ только на просмотр. Свою бронь на ближайшие сутки (или уже прошедшую) "
     "оформляет и меняет действующий администратор — напишите ему."
@@ -90,6 +101,168 @@ _SELF_EXACT = {
 }
 _SELF_PREFIXES = ("/auth/", "/notifications/", "/crm/")
 _NOT_SELF_PREFIXES = ("/crm/access-requests/",)  # одобрение чужих заявок — работа админа
+
+
+# ── Чтение в режиме «только просмотр» (01.12.2026) ───────────────────────────
+# Список РАЗРЕШЁННОГО, а не запрещённого: новая читающая ручка по умолчанию
+# закрыта, пока её не внесут сюда (за этим следит сторож
+# guard_view_only_reads_2026_12.py — он перебирает все GET-адреса сервера).
+#
+# Открыто: (а) то, что видит любой посетитель сайта; (б) своё личное — как у
+# обычного клиента и специалиста; (в) расписание: брони, блокировки, кабинеты
+# и список людей (он нужен, чтобы у брони было имя, — отдаётся без денег).
+# Закрыто всё остальное: касса, отчёты, аналитика, чужие балансы и бонусы,
+# задачи, лента событий, заявки, админские списки.
+_VIEW_ONLY_READ_EXACT = {
+    "/", "/health", "/health/integrations", "/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json",
+    # открытые страницы сайта
+    "/locations", "/resources", "/settings/exchange_rates", "/specialists", "/team", "/posts",
+    # своё личное
+    "/users/me", "/users/me/balance-ledger", "/users/me/discount-progress",
+    "/bonuses/my", "/notifications", "/notifications/unread-count", "/waitlist/my",
+    "/specialists/me", "/bookings/me",
+    # расписание
+    "/bookings", "/bookings/public", "/bookings/pending-approval", "/bookings/recurring-groups",
+    "/bookings/external-events", "/maintenance-blocks", "/users",
+}
+_VIEW_ONLY_READ_PATTERNS = tuple(re.compile(x) for x in (
+    r"/auth/.+",
+    r"/locations/[^/]+", r"/resources/[^/]+",
+    r"/articles/[^/]+", r"/news/[^/]+", r"/posts/(?!admin$)[^/]+",
+    r"/specialists/(?!admin(/|$))[^/]+(/(schedule|available-slots))?",
+    r"/users/[^/]+/avatar",
+    # своя Psy-CRM (данные там и так только свои); заявки на доступ — работа админа
+    r"/crm/(?!access-requests(/|$)|access-status(/|$)).+",
+))
+
+
+def view_only_may_read(path: str) -> bool:
+    """Можно ли администратору «только просмотр» читать этот адрес (без /api/v1)."""
+    path = path.rstrip("/") or "/"
+    if path in _VIEW_ONLY_READ_EXACT:
+        return True
+    return any(rx.fullmatch(path) for rx in _VIEW_ONLY_READ_PATTERNS)
+
+
+def read_refusal(user: Optional[User], path: str, today: Optional[date] = None,
+                 session: Optional[Session] = None) -> Optional[str]:
+    """Текст отказа на читающий запрос или None. Касается только администраторов
+    с наступившей датой «только просмотр»; все остальные проходят всегда.
+    ``session`` нужна для единственного «своего» адреса, который по пути не
+    отличить от чужого, — своих записей к специалисту."""
+    if not is_view_only(user, today):
+        return None
+    if view_only_may_read(path):
+        return None
+    if session is not None and own_specialist_path(session, user, path):
+        return None
+    return VIEW_ONLY_READ_TEXT
+
+
+# Что о человеке видит администратор «только просмотр»: кто это (чтобы у брони
+# было имя) — и больше ничего. Деньги, скидки, абонемент, телефон, Telegram,
+# заметки и история остаются у действующих администраторов.
+_VIEW_ONLY_USER_BLANKS = {
+    "phone": None, "balance": 0.0, "credit_limit": 0.0, "subscription": None,
+    "personal_discount_percent": 0, "pricing_system": "standard", "permissions": [],
+    "tags": [], "admin_tasks": [], "comment_history": [], "discount_history": [],
+    "additional_contacts": [], "crm_data": {}, "manual_status": None,
+    "responsible_admin_id": None, "attracted_by_admin_id": None,
+    "google_id": None, "telegram_id": None, "archived_reason": None,
+}
+
+
+def view_only_alias(user_uuid) -> str:
+    """Что администратор «только просмотр» видит вместо почты клиента. Почта —
+    это контакт, но экраны склеивают бронь с человеком именно по ней, поэтому
+    и в списке людей, и в бронях стоит ОДИН И ТОТ ЖЕ псевдоним (ревизия 01.12)."""
+    return f"{user_uuid}@hidden"
+
+
+def mask_user_for_view_only(row: dict, viewer: User) -> dict:
+    """Карточка человека для списка у администратора «только просмотр».
+    Свою карточку он видит целиком."""
+    if str(row.get("id")) == str(viewer.id):
+        return row
+    out = dict(row)
+    for field, blank in _VIEW_ONLY_USER_BLANKS.items():
+        if field in out:
+            out[field] = blank
+    out["email"] = view_only_alias(row.get("id"))
+    return out
+
+
+# Что о ЧУЖОЙ брони видит администратор «только просмотр»: когда, где, чья (имя
+# берётся из списка людей), статус, формат и цена кабинета по прейскуранту. Всё,
+# по чему читаются деньги клиента — скидка, чем оплачено, часы абонемента,
+# списано ли, причины отмены и «прощения», кто отменил, — скрыто.
+_VIEW_ONLY_BOOKING_BLANKS = {
+    "applied_rule": None, "discount_amount": 0.0, "discount_percent": 0,
+    "payment_method": "balance", "payment_source": None, "payment_status": None,
+    "hours_deducted": None, "hours_pool": None, "extra_hours_deducted": None,
+    "charge_amount": None, "charged_at": None,
+    "waiver_reason": None, "waived_at": None, "waived_by": None,
+    "cancellation_reason": None, "cancelled_by": None, "approval_note": None,
+    "crm_client_id": None, "gcal_event_id": None, "gcal_calendar_id": None,
+}
+
+
+def mask_booking_for_view_only(row: dict, viewer: User, owner_by_email: dict,
+                               room_rates: Optional[dict] = None) -> dict:
+    """Бронь для администратора «только просмотр». Свою он видит целиком."""
+    owner = row.get("user_uuid")
+    email = str(row.get("user_id") or "").strip().lower()
+    if (owner is not None and str(owner) == str(viewer.id)) or (email and email == (viewer.email or "").strip().lower()):
+        return row
+    out = dict(row)
+    for field, blank in _VIEW_ONLY_BOOKING_BLANKS.items():
+        if field in out:
+            out[field] = blank
+    # Цена — по прейскуранту кабинета: сумма со скидкой выдала бы скидку клиента.
+    # У старых броней «цены до скидки» нет — считаем её по ставке кабинета.
+    if out.get("base_price") is not None:
+        out["final_price"] = out["base_price"]
+    else:
+        rate = (room_rates or {}).get(out.get("resource_id"))
+        if rate is not None:
+            out["final_price"] = round(float(rate) * float(out.get("duration") or 0) / 60.0, 2)
+    owner = owner or owner_by_email.get(email)
+    out["user_id"] = view_only_alias(owner) if owner else "unknown@hidden"
+    return out
+
+
+def bookings_for_viewer(session: Session, viewer: Optional[User], bookings: list) -> list:
+    """Список броней в том виде, в каком его можно отдать этому человеку.
+    Всем, кроме администратора «только просмотр», — как есть."""
+    if not is_view_only(viewer):
+        return bookings
+    from app.models.booking import BookingRead
+    # no_autoflush: списки броней приходят сюда уже с подправленным «на лету»
+    # статусом прошедших («прошла») — это правка только для ответа. Обычный
+    # запрос отправил бы её в базу и держал замки на тысячах строк до конца
+    # запроса (ревизия денег 01.12).
+    with session.no_autoflush:
+        owner_by_email = {
+            (email or "").strip().lower(): uid
+            for uid, email in session.exec(select(User.id, User.email)).all()
+        }
+        room_rates = {rid: rate for rid, rate in session.exec(select(Resource.id, Resource.hourly_rate)).all()}
+    return [
+        mask_booking_for_view_only(BookingRead.model_validate(b).model_dump(), viewer, owner_by_email, room_rates)
+        for b in bookings
+    ]
+
+
+def own_specialist_path(session: Session, viewer: User, path: str) -> bool:
+    """Свои записи к специалисту (/specialists/{id}/appointments) — часть своей
+    Psy-CRM. Чужие закрыты: там клиенты других специалистов."""
+    m = re.fullmatch(r"/specialists/([^/]+)/appointments", path.rstrip("/"))
+    spec_id = _as_uuid(m.group(1)) if m else None
+    if spec_id is None:
+        return False
+    from app.models.specialist import Specialist
+    spec = session.get(Specialist, spec_id)
+    return bool(spec is not None and str(getattr(spec, "user_id", "")) == str(viewer.id))
 
 
 def now_tbilisi() -> datetime:
@@ -324,9 +497,16 @@ def write_refusal(session: Session, user: Optional[User], method: str, path: str
     if user.role not in ADMIN_ROLES or user.role == "owner":
         return None
     path = path.rstrip("/") or "/"
-    if path in _READ_LIKE:
-        return None
     body = body if isinstance(body, dict) else {}
+    if path in _READ_LIKE:
+        # Примерка цены за ДРУГОГО человека показывает его абонемент, бонусы и
+        # скидку — администратору «только просмотр» это закрыто (ревизия 01.12).
+        target = body.get("target_user_id") or body.get("targetUserId")
+        mine = (str(user.id), (user.email or "").strip().lower())
+        day = today or (now.date() if now else today_tbilisi())
+        if target and str(target).strip().lower() not in mine and is_view_only(user, day):
+            return VIEW_ONLY_READ_TEXT
+        return None
     if now is None:  # ``today`` — для проверок: полдень этого дня
         now = datetime.combine(today, datetime.min.time()).replace(hour=12) if today else now_tbilisi()
     view_only = is_view_only(user, now.date())

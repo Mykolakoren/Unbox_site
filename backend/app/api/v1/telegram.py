@@ -396,7 +396,37 @@ def send_reminders_endpoint(
         session.rollback()
         series_admin_alerts = 0
 
+    # Напоминания, которые помогают (шаг 4 мобильной брони, 28.11): «бронь
+    # заканчивается, после вас свободно — можно продлить» и «завтра бронь —
+    # отменить с возвратом можно до …». Каждый шаг — только при своём флаге
+    # (оба выключены, пока владелец не утвердит тексты) и в своём try: сбой
+    # не роняет ручку и не мешает соседнему шагу. Первым — «перед концом»: у
+    # него окно 10 минут, следующим запуском крона его уже не догнать.
+    # Модуль подключается внутри try: при выключенных флагах он не нужен вовсе.
+    # Флаги читаются через getattr: если этот файл окажется на сервере раньше
+    # нового config.py, ручка не упадёт и прежнее напоминание «за 2 часа» уйдёт.
+    end_reminders: dict[str, Any] = {"enabled": False}
+    if getattr(settings, "BOOKING_REMINDER_END_ENABLED", False):
+        try:
+            from app.services import booking_reminders
+            end_reminders = {"enabled": True, **booking_reminders.send_before_end(session)}
+        except Exception:
+            logger.exception("[tg:end-reminder] step failed")
+            session.rollback()
+            end_reminders = {"enabled": True, "error": True}
+    day_reminders: dict[str, Any] = {"enabled": False}
+    if getattr(settings, "BOOKING_REMINDER_DAY_ENABLED", False):
+        try:
+            from app.services import booking_reminders
+            day_reminders = {"enabled": True, **booking_reminders.send_day_before(session)}
+        except Exception:
+            logger.exception("[tg:day-reminder] step failed")
+            session.rollback()
+            day_reminders = {"enabled": True, "error": True}
+
     return {
+        "day_reminders": day_reminders,
+        "end_reminders": end_reminders,
         "series_admin_alerts": series_admin_alerts,
         "scanned": scanned,
         "sent": sent,

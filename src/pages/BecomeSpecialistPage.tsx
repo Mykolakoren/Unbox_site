@@ -57,8 +57,8 @@ const CATEGORIES: Array<{ id: string; label: string }> = [
 
 const FORMATS: Array<{ id: string; label: string }> = [
     { id: 'ONLINE', label: 'Онлайн' },
-    { id: 'OFFLINE_PALIASHVILI', label: 'Очно — Палиашвили 4' },
-    { id: 'OFFLINE_TBEL', label: 'Очно — Тбел Абусеридзе 38' },
+    // С 01.12.2026 центр один — UNBOX 99 (Палиашвили и Абусеридзе закрыты).
+    { id: 'OFFLINE_UNBOX_99', label: 'Очно — UNBOX 99, Парнаваз Мепе 99' },
     { id: 'OFFLINE_NEO', label: 'Очно — Neo School' },
 ];
 
@@ -86,7 +86,9 @@ function formFromProfile(p: SpecialistProfile): SpecialistApplicationPayload {
         tagline: p.tagline || '',
         bio: p.bio || '',
         specializations: p.specializations || [],
-        formats: p.formats || [],
+        // В старой анкете могли стоять закрытые центры (Палиашвили, Абусеридзе) — в
+        // выборе их больше нет, и невидимая галочка проходила бы проверку «выберите формат».
+        formats: (p.formats || []).filter(f => FORMATS.some(o => o.id === f)),
         basePriceGel: p.basePriceGel || 0,
         category: p.category || 'psychology',
         documents: p.documents || [],

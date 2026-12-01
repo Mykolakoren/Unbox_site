@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AlertTriangle, ArrowRight, Briefcase, CalendarClock, Check, CheckSquare, ChevronDown, Gift, MapPin, MessageCircle, Plus, Repeat, ShieldCheck } from 'lucide-react';
+import { SkipSheet } from './SkipSheet';
 import { useUserStore } from '../../store/userStore';
 import { RESOURCES } from '../../utils/data';
 import { BookingDetailSheet } from './BookingDetailSheet';
 import { usePullToRefresh } from './usePullToRefresh';
 import { PullIndicator } from './PullIndicator';
 import { LoadErrorCard, SkeletonRows, StaleBar } from './LoadStates';
-import { prepareRepeat } from './repeatBooking';
+import { prepareRepeat, repeatTargetDate } from './repeatBooking';
 import { priceTrail } from './priceLabel';
 import { NotificationsBell } from './NotificationsBell';
 import { adminTasksApi, type AdminTask } from '../../api/adminTasks';
@@ -32,7 +33,7 @@ import { ListGroup, ListIcon, ListRow } from '../../components/ui/ListRow';
 import { MobilePageHeader } from '../../components/ui/PageHeader';
 import { StatusBadge } from '../../components/ui/StatusBadge';
 import { TelegramConnectCard, isTelegramLinked } from './TelegramConnectCard';
-import { canUsePsyCrm } from './crmAccess';
+import { canUseMobileAdmin, canUsePsyCrm, isBookingAdmin } from './crmAccess';
 import {
     bookingEndDate, bookingPlace, bookingStartDate, bookingTimeRange, isLiveBooking, mapsUrl, paymentLine,
 } from './bookingView';
@@ -138,6 +139,18 @@ export function MobileToday() {
         );
     }, [bookings, currentUser]);
 
+    // Прошедшие свои брони. Сервер отдаёт их со статусом completed (в базе они
+    // confirmed), а isLiveBooking такие отсекает — поэтому «Как обычно» и
+    // «Повторить из последних» на рабочем сайте не появлялись НИКОГДА (нашлось
+    // 30.11: на учебных данных прошедшие брони были confirmed). Отменённые не берём.
+    const myPast = useMemo(() => {
+        if (!currentUser) return [];
+        return bookings.filter(b =>
+            (b.userId === currentUser.email || (!!currentUser.id && (b as any).userUuid === currentUser.id))
+            && (b.status === 'completed' || b.status === 'confirmed')
+        );
+    }, [bookings, currentUser]);
+
     const now = new Date();
     const sortedFuture = useMemo(() => {
         return myBookings
@@ -160,10 +173,9 @@ export function MobileToday() {
     const regularSlot = useMemo(() => {
         const SIXTY_DAYS = 60 * 24 * 3600 * 1000;
         const horizon = now.getTime() - SIXTY_DAYS;
-        const recent = myBookings
+        const recent = myPast
             .map(b => ({ b, dt: bookingStartDate(b) }))
-            .filter(x => x.dt && x.dt.getTime() >= horizon && x.dt.getTime() <= now.getTime())
-            .filter(x => x.b.status === 'confirmed' || x.b.status === 'completed');
+            .filter(x => x.dt && x.dt.getTime() >= horizon && x.dt.getTime() <= now.getTime());
 
         const buckets = new Map<string, { count: number; latest: { b: BookingHistoryItem; dt: Date } }>();
         for (const x of recent) {
@@ -183,38 +195,42 @@ export function MobileToday() {
         // suggestion always reflects the slot the user actively uses now,
         // not one they did 3 times then dropped).
         candidates.sort((a, b) => b.latest.dt.getTime() - a.latest.dt.getTime());
-        const winner = candidates[0];
+        // Ревизия 01.12: раньше смотрели только на самый свежий привычный слот.
+        // После переезда он почти у всех в закрытом центре — строка пропадала,
+        // хотя у человека уже есть второй, рабочий. Идём по списку дальше.
+        for (const winner of candidates) {
+            // Compute next occurrence of the same weekday strictly after today.
+            const targetWeekday = winner.latest.dt.getDay();
+            const next = new Date();
+            next.setHours(0, 0, 0, 0);
+            do {
+                next.setDate(next.getDate() + 1);
+            } while (next.getDay() !== targetWeekday);
 
-        // Compute next occurrence of the same weekday strictly after today.
-        const targetWeekday = winner.latest.dt.getDay();
-        const next = new Date();
-        next.setHours(0, 0, 0, 0);
-        do {
-            next.setDate(next.getDate() + 1);
-        } while (next.getDay() !== targetWeekday);
+            // Hide CTA if user already booked the same cabinet+time on `next`.
+            const nextKey = `${winner.latest.b.resourceId}|${winner.latest.b.startTime}`;
+            const alreadyBooked = sortedFuture.some(x => {
+                if (!x.dt) return false;
+                const sameDay = x.dt.getFullYear() === next.getFullYear()
+                    && x.dt.getMonth() === next.getMonth()
+                    && x.dt.getDate() === next.getDate();
+                return sameDay && `${x.b.resourceId}|${x.b.startTime}` === nextKey;
+            });
+            if (alreadyBooked) continue;
+            // Переезд: привычный кабинет к этому дню может уже не работать (Палиашвили
+            // по 29.11, Абусеридзе по 30.11). Строка «в одно касание», которая кончается
+            // отказом, хуже, чем её отсутствие — не показываем (ревизия удобства 28.11).
+            const room = RESOURCES.find(r => r.id === winner.latest.b.resourceId);
+            if (!room || locationClosedReason(room.locationId, next)) continue;
 
-        // Hide CTA if user already booked the same cabinet+time on `next`.
-        const nextKey = `${winner.latest.b.resourceId}|${winner.latest.b.startTime}`;
-        const alreadyBooked = sortedFuture.some(x => {
-            if (!x.dt) return false;
-            const sameDay = x.dt.getFullYear() === next.getFullYear()
-                && x.dt.getMonth() === next.getMonth()
-                && x.dt.getDate() === next.getDate();
-            return sameDay && `${x.b.resourceId}|${x.b.startTime}` === nextKey;
-        });
-        if (alreadyBooked) return null;
-        // Переезд: привычный кабинет к этому дню может уже не работать (Палиашвили
-        // по 29.11, Абусеридзе по 30.11). Строка «в одно касание», которая кончается
-        // отказом, хуже, чем её отсутствие — не показываем (ревизия удобства 28.11).
-        const room = RESOURCES.find(r => r.id === winner.latest.b.resourceId);
-        if (!room || locationClosedReason(room.locationId, next)) return null;
-
-        return { booking: winner.latest.b, count: winner.count, nextDate: next };
-    }, [myBookings, sortedFuture, now]);
+            return { booking: winner.latest.b, count: winner.count, nextDate: next };
+        }
+        return null;
+    }, [myPast, sortedFuture, now]);
 
     /** Last 5 distinct (cabinet+startTime+weekday) past sessions for "повторить" menu. */
     const lastFive = useMemo(() => {
-        const past = myBookings
+        const past = myPast
             .map(b => ({ b, dt: bookingStartDate(b) }))
             .filter(x => x.dt && x.dt.getTime() + (x.b.duration ?? 60) * 60000 <= now.getTime())
             .sort((a, b) => b.dt!.getTime() - a.dt!.getTime());
@@ -227,11 +243,16 @@ export function MobileToday() {
             const key = `${x.b.resourceId}|${x.b.startTime}|${x.dt!.getDay()}|${x.b.duration}`;
             if (seen.has(key)) continue;
             seen.add(key);
+            // Ревизия 01.12: почти все прошлые брони — в центрах, закрытых с 29–30.11.
+            // Строка, касание по которой кончается «повторить не получится», — тупик:
+            // такие (и закреплённый кабинет, которого нет в мастере) не показываем.
+            const room = RESOURCES.find(r => r.id === x.b.resourceId);
+            if (!room || locationClosedReason(room.locationId, repeatTargetDate(x.b))) continue;
             out.push({ b: x.b, dt: x.dt! });
             if (out.length >= 5) break;
         }
         return out;
-    }, [myBookings, now]);
+    }, [myPast, now]);
 
     // Бонусные часы: строка кошелька (28.11) и подсказка новичку без броней
     // (G4-12) — дата «до …» из самого бонуса. Один запрос на оба случая.
@@ -254,10 +275,12 @@ export function MobileToday() {
     }, [currentUser?.id]);
     const welcome = nothingBooked ? bonus : null;
 
-    // Серия скоро закончится (28.11): по рабочему сайту у трети серий последняя
-    // бронь — в ближайший месяц, а узнавал об этом человек, только открыв серию.
-    // Показываем за две недели; «Пусть завершится в срок» в шторке брони прячет строку.
-    const endingSeries = useMemo(() => {
+    // «Моя неделя» (шаг 3, 30.11): все серии человека — привычные слоты недели — и
+    // что с каждой. У 28 человек из 44 есть серии, у пяти — пять и больше. Раньше
+    // (28.11) здесь были только серии, которые вот-вот закончатся: по рабочему
+    // сайту у трети серий последняя бронь в ближайший месяц. Такая серия помечена
+    // и зовёт продлить; «Не продлевать» в шторке брони пометку снимает.
+    const mySeries = useMemo(() => {
         const groups = new Map<string, { b: BookingHistoryItem; dt: Date }[]>();
         for (const x of sortedFuture) {
             const gid = (x.b as { recurringGroupId?: string }).recurringGroupId;
@@ -267,14 +290,21 @@ export function MobileToday() {
         }
         const limit = now.getTime() + 14 * 24 * 3600 * 1000;
         const dismissed = dismissedSeriesEnds();
-        const out: { gid: string; next: BookingHistoryItem; last: Date; left: number }[] = [];
+        const out: { gid: string; next: BookingHistoryItem; nextAt: Date; last: Date; left: number; ending: boolean; every: string }[] = [];
         for (const [gid, items] of groups) {
             const last = items[items.length - 1];   // sortedFuture — по возрастанию
-            if (last.dt.getTime() > limit || dismissed.has(gid)) continue;
-            out.push({ gid, next: items[0].b, last: last.dt, left: items.length });
+            // Шаг серии — по двум ближайшим броням; у последней оставшейся его не узнать.
+            const gap = items.length > 1 ? Math.round((items[1].dt.getTime() - items[0].dt.getTime()) / 86400000) : 7;
+            out.push({
+                gid, next: items[0].b, nextAt: items[0].dt, last: last.dt, left: items.length,
+                ending: last.dt.getTime() <= limit && !dismissed.has(gid),
+                every: gap >= 21 ? 'раз в 4 недели' : gap >= 11 ? 'раз в 2 недели' : '',
+            });
         }
-        return out.sort((a, b) => a.last.getTime() - b.last.getTime()).slice(0, 2);
+        // Сначала те, что заканчиваются, дальше — по ближайшей брони.
+        return out.sort((a, b) => (Number(b.ending) - Number(a.ending)) || (a.nextAt.getTime() - b.nextAt.getTime()));
     }, [sortedFuture, now]);
+    const [skipOpen, setSkipOpen] = useState(false);
 
     // Бронировать сервер даёт только специалистам и админам. Новичку (роль
     // user) вместо кнопок брони — карточка с анкетой: раньше он проходил весь
@@ -288,10 +318,8 @@ export function MobileToday() {
 
     // Вход в рабочие места. CRM — по правилу сервера (X2-ia-navigation-M3):
     // обычный админ без права psy_crm.access кнопку «CRM» больше не видит.
-    const isAdmin = currentUser.role === 'owner'
-        || currentUser.role === 'senior_admin'
-        || currentUser.role === 'admin'
-        || currentUser.isAdmin;
+    // Одно правило входа в админку на все экраны (шаг 5) — crmAccess.ts.
+    const isAdmin = canUseMobileAdmin(currentUser);
     const showCrm = canUsePsyCrm(currentUser);
 
     // Credit-line traffic light: same logic as backend billing_defer.py — if
@@ -460,25 +488,57 @@ export function MobileToday() {
                     </div>
                 )}
 
-                {/* Серия скоро закончится — продлить можно прямо отсюда. */}
-                {canBook && !loading && !failed && endingSeries.length > 0 && (
+                {/* Постоянные брони («Моя неделя» в плане): серии человека строками — про
+                    расписание («По вторникам в 17:00 · до 7 янв.»), а не про ближайшую дату:
+                    ближайшие даты уже в «Дальше» (ревизия удобства 30.11 — блоки
+                    повторяли друг друга). Показываем, когда серий две и больше или одна
+                    из них скоро закончится; у человека с одной серией — только ссылка. */}
+                {canBook && !loading && !failed && mySeries.length > 0 && (
                     <div style={sectionPad}>
-                        <ListGroup aria-label="Серия скоро закончится">
-                            {endingSeries.map(sr => (
-                                <ListRow
-                                    key={sr.gid}
-                                    onClick={() => { setOpenAtSeries(true); setOpenBooking(sr.next); }}
-                                    lead={<ListIcon><CalendarClock size={20} /></ListIcon>}
-                                    title={<>Последняя бронь серии — {formatDayMonthShort(sr.last)}</>}
-                                    subtitle={[
-                                        `${formatWeekdayShort(sr.last, { capitalize: false })}, ${sr.next.startTime}`,
-                                        RESOURCES.find(r => r.id === sr.next.resourceId)?.name ?? '',
-                                        sr.left === 1 ? 'осталась последняя бронь' : `осталось ${sr.left} ${ruPlural(sr.left, ['бронь', 'брони', 'броней'])}`,
-                                    ].filter(Boolean).join(' · ')}
-                                    meta={<span style={{ fontSize: TEXT.small, fontWeight: 600, color: COLOR.accentInk }}>Продлить серию</span>}
-                                />
-                            ))}
-                        </ListGroup>
+                        {(mySeries.length >= 2 || mySeries.some(x => x.ending)) ? (
+                            <ListGroup
+                                title={<>Постоянные брони</>}
+                                aside={
+                                    <button type="button" onClick={() => setSkipOpen(true)} style={linkBtn}>
+                                        Пропустить / отпуск
+                                    </button>
+                                }
+                            >
+                                {mySeries.slice(0, SERIES_ROWS).map(sr => (
+                                    <ListRow
+                                        key={sr.gid}
+                                        onClick={() => { setOpenAtSeries(true); setOpenBooking(sr.next); }}
+                                        lead={<ListIcon>{sr.ending ? <CalendarClock size={20} /> : <Repeat size={20} />}</ListIcon>}
+                                        title={<>
+                                            {SERIES_ON[sr.nextAt.getDay()]}{' в '}
+                                            <span className="num">{sr.next.startTime}</span>
+                                            {' · '}{RESOURCES.find(r => r.id === sr.next.resourceId)?.name ?? sr.next.resourceId}
+                                        </>}
+                                        subtitle={[
+                                            sr.every,
+                                            sr.ending
+                                                ? `последняя бронь — ${formatDayMonthShort(sr.last)}, ${sr.left === 1 ? 'осталась одна' : `осталось ${sr.left}`}`
+                                                : `серия до ${formatDayMonthShort(sr.last)}`,
+                                        ].filter(Boolean).join(' · ').replace(/^./, c => c.toUpperCase())}
+                                        meta={sr.ending
+                                            ? <span style={{ fontSize: TEXT.small, fontWeight: 600, color: COLOR.accentInk }}>Продлить серию</span>
+                                            : undefined}
+                                    />
+                                ))}
+                                {mySeries.length > SERIES_ROWS && (
+                                    <ListRow
+                                        onClick={() => navigate('/m/bookings?tab=series')}
+                                        title={`Ещё ${mySeries.length - SERIES_ROWS} ${ruPlural(mySeries.length - SERIES_ROWS, ['серия', 'серии', 'серий'])}`}
+                                        subtitle="Все серии — в «Моих бронях»"
+                                    />
+                                )}
+                            </ListGroup>
+                        ) : (
+                            <button type="button" onClick={() => setSkipOpen(true)}
+                                    style={{ ...linkBtn, margin: 0, padding: 0, textAlign: 'left' }}>
+                                Пропустить неделю или отпуск
+                            </button>
+                        )}
                     </div>
                 )}
 
@@ -632,9 +692,21 @@ export function MobileToday() {
                     onClose={() => { setOpenBooking(null); setOpenAtSeries(false); }}
                 />
             )}
+            <SkipSheet
+                open={skipOpen}
+                onClose={() => setSkipOpen(false)}
+                bookings={myBookings}
+                canCancelLate={isBookingAdmin(currentUser)}
+                onDone={async () => { await fetchBookings(); }}
+            />
         </>
     );
 }
+
+/** Сколько серий показываем на «Сегодня» строками; остальные — в «Моих бронях». */
+const SERIES_ROWS = 4;
+/** «По вторникам в 17:00» — день недели серии (как в заголовке шторки серии). */
+const SERIES_ON = ['По воскресеньям', 'По понедельникам', 'По вторникам', 'По средам', 'По четвергам', 'По пятницам', 'По субботам'];
 
 function SectionTitle({ children }: { children: React.ReactNode }) {
     return (

@@ -28,6 +28,9 @@ CLIENT_FILES = [
     "MobilePlaces.tsx", "MobileSpecialists.tsx", "NotificationsBell.tsx", "OnboardingTour.tsx",
     "InstallBanner.tsx", "LoadStates.tsx", "SwipeRow.tsx", "TelegramConnectCard.tsx",
     "ClientPickerSheet.tsx", "PullIndicator.tsx",
+    # 30.11 (шаг 5: общая навигация): полоса раздела и шторка «Куда перейти» — общие для
+    # /m, /m/crm и /m/admin; в личном кабинете её видят сотрудники. Правила вида те же.
+    "WorkspaceSwitcher.tsx",
 ]
 
 
@@ -61,6 +64,8 @@ def test_screens_use_shared_parts():
         "MobilePlaces.tsx": ["<ListGroup", "<ListRow"],
         "NotificationsBell.tsx": ["<ListGroup bare", "<ListRow"],
         "OnboardingTour.tsx": ["<Button"],
+        # 30.11 (шаг 5): шторка «Куда перейти» — общие Sheet + ListGroup bare + ListRow.
+        "WorkspaceSwitcher.tsx": ["<Sheet", "<ListGroup bare", "<ListRow"],
     }
     for f, parts in need.items():
         src = _code(M + f)

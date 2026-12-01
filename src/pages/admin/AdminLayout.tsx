@@ -9,7 +9,7 @@ import {
 import { useUserStore } from '../../store/userStore';
 import { NotificationBell } from '../../components/admin/NotificationBell';
 import { openCmdK } from '../../components/admin/CmdKSearch';
-import { userCanAccessFinance, userCanAccessRights } from '../../utils/permissions';
+import { isViewOnlyStaff, userCanAccessFinance, userCanAccessRights, VIEW_ONLY_HOME } from '../../utils/permissions';
 import { loginPathWithRedirect } from '../../utils/loginRedirect';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { GH, GH_SANS, GH_MONO } from '../../hooks/useDesignFlag';
@@ -75,7 +75,12 @@ export function AdminLayout() {
     // Аналитика — строго персонально владельцу (не роль, конкретный аккаунт).
     const canSeeAnalytics = (currentUser?.email || '').toLowerCase() === 'koren.nikolas@gmail.com';
 
-    const navGroups: AdminNavGroup[] = [
+    // «Только просмотр» (владелец 01.12.2026): из админки остаётся одно
+    // расписание броней. Остальное сервер этому человеку не отдаёт вовсе.
+    const viewOnly = isViewOnlyStaff(currentUser);
+    const navGroups: AdminNavGroup[] = viewOnly ? [
+        { title: 'Расписание', items: [{ path: VIEW_ONLY_HOME, icon: Calendar, label: 'Бронирования' }] },
+    ] : [
         {
             title: 'Каждый день',
             items: [
@@ -127,6 +132,14 @@ export function AdminLayout() {
 
     // User loaded but not an admin → redirect to home
     if (!ADMIN_ROLES.includes(currentUser.role ?? '')) return <Navigate to="/" replace />;
+
+    // «Только просмотр»: любой другой раздел админки (по старой закладке или
+    // ссылке из бота) открывает расписание броней, а не экран с ошибками.
+    if (viewOnly) {
+        const open = [VIEW_ONLY_HOME, ...PERSONAL_ITEMS.map(i => i.path)];
+        const here = location.pathname.replace(/\/+$/, '');
+        if (!open.some(p => here === p || here.startsWith(p + '/'))) return <Navigate to={VIEW_ONLY_HOME} replace />;
+    }
     // ─────────────────────────────────────────────────────────────────────────
 
     const handleLogout = () => {

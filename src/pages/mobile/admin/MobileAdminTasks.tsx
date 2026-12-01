@@ -215,12 +215,14 @@ export function MobileAdminTasks() {
     const teamOpenCount = byStatus.filter(t => !!t.assigneeId).length;
     return (
         <>
-            <div style={{ paddingTop: 8, paddingBottom: 'calc(24px + env(safe-area-inset-bottom, 0px))', display: 'flex', flexDirection: 'column', gap: 12 }}>
-                {/* 09.11 фаза 3: общая крупная шапка; «Новая задача» — главная кнопка
-                    в шапке (раньше бирюзовая полоса во всю ширину висела над меню). */}
+            <div style={{ paddingBottom: 'calc(24px + env(safe-area-inset-bottom, 0px))', display: 'flex', flexDirection: 'column', gap: 12 }}>
+                {/* 09.11 фаза 3: «Новая задача» — главная кнопка в шапке (раньше бирюзовая
+                    полоса во всю ширину висела над меню).
+                    Шаг 5 (30.11): «Задачи» — больше не вкладка, а экран под «Ещё»: шапка
+                    внутреннего экрана со «←» (без истории — назад на «Ещё»). */}
                 <MobilePageHeader
-                    variant="large"
-                    className="pb-1"
+                    variant="bar"
+                    fallbackTo="/m/admin/more"
                     title="Задачи"
                     subtitle={<span className="num-inline">
                         На вас: {myCount} {overdueCount > 0 && (

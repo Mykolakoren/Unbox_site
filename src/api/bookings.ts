@@ -525,6 +525,22 @@ export const bookingsApi = {
      * refundPercent 1.0 / 0.5 / 0.0 применяется к КАЖДОЙ отменённой брони,
      * reason пишется в причину отмены. Клиентам сервер это игнорирует.
      */
+    /** «Пропустить» несколько СВОИХ броней одним действием (неделя серии, отпуск).
+     *  Сервер отменяет каждую обычной отменой — те же правила 24 часов и возврата;
+     *  что отменить нельзя, возвращается в `skipped` с причиной. Клиенту и админам
+     *  уходит по одному итоговому сообщению. */
+    skipBookings: async (
+        bookingIds: string[],
+        note?: string,
+    ): Promise<{
+        ok: boolean;
+        cancelled: Array<{ id: string; date: string | null; start_time: string | null }>;
+        skipped: Array<{ id: string; date: string | null; start_time: string | null; reason: string }>;
+    }> => {
+        const res = await api.post('/bookings/skip', { booking_ids: bookingIds, note });
+        return res.data;
+    },
+
     cancelRecurringSeries: async (
         groupId: string,
         fromBookingId?: string,

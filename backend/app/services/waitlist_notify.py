@@ -105,6 +105,16 @@ def notify_waitlist_for_freed_slot(session: Session, booking: Booking) -> int:
         location = session.get(Location, freed_location_id) if freed_location_id else None
         loc_name = (location.name if location else None) or None
 
+        # 01.12.2026 (шаг 4, ревизия): подписка может быть шире слота («на час
+        # раньше или позже», «любое время в этот день»). В сообщении должно стоять
+        # время, которое ОСВОБОДИЛОСЬ, а не окно подписки: иначе человек читал
+        # «свободно 09:00–22:00», хотя освободилось полчаса.
+        freed_from = booking.start_time
+        freed_to = _booking_end_time(booking)
+        # Один человек — одно сообщение про один слот, даже если у него две
+        # подписки, обе накрывающие это время («только это» и «весь день»).
+        told_users: set[str] = set()
+
         # Overlap check: waitlist [w_start, w_end) intersects freed [freed_start, freed_end)
         fulfilled_count = 0
         for entry in matches:
@@ -127,6 +137,21 @@ def notify_waitlist_for_freed_slot(session: Session, booking: Booking) -> int:
                     session.rollback()
                 continue
 
+            already_told = str(user.id) in told_users
+            told_users.add(str(user.id))
+            if already_told:
+                # Вторая подписка того же человека на то же время: сообщение уже
+                # ушло, просто закрываем подписку.
+                entry.status = "fulfilled"
+                session.add(entry)
+                try:
+                    session.commit()
+                    fulfilled_count += 1
+                except Exception as e:
+                    session.rollback()
+                    logger.warning("[waitlist] commit failed for entry %s: %r", entry.id, e)
+                continue
+
             # 1) Telegram (best-effort)
             tg_sent = False
             try:
@@ -136,8 +161,8 @@ def notify_waitlist_for_freed_slot(session: Session, booking: Booking) -> int:
                     resource_name=res_name,
                     location_name=loc_name,
                     date=booking.date,
-                    start_time=entry.start_time,
-                    end_time=entry.end_time,
+                    start_time=freed_from,
+                    end_time=freed_to,
                 ))
             except Exception as e:  # pragma: no cover — defensive
                 logger.warning("[waitlist] TG send failed: %r", e)
@@ -155,7 +180,7 @@ def notify_waitlist_for_freed_slot(session: Session, booking: Booking) -> int:
                         fields={
                             "Клиент": user.email or user.name or str(user.id),
                             "Контакт": user.phone or "—",
-                            "Слот": f"{where_label} · {day_label} {entry.start_time}–{entry.end_time}",
+                            "Слот": f"{where_label} · {day_label} {freed_from}–{freed_to}",
                             "Действие": "Позвоните — TG не привязан, сам не узнает",
                         },
                     )
@@ -171,7 +196,7 @@ def notify_waitlist_for_freed_slot(session: Session, booking: Booking) -> int:
                     type="slot_freed",
                     title="Слот освободился!",
                     description=(
-                        f"{where_label} · {day_label} {entry.start_time}–{entry.end_time} "
+                        f"{where_label} · {day_label} {freed_from}–{freed_to} "
                         "— успейте забронировать."
                     ),
                     recipient_id=str(user.id),

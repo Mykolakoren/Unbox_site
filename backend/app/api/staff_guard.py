@@ -17,7 +17,11 @@ from app.core import security  # noqa: F401 — тот же модуль клю�
 from app.core.config import settings
 from app.db.session import get_session
 from app.models.user import User
-from app.services.staff_scope import SAFE_METHODS, write_refusal
+import logging
+
+from app.services.staff_scope import SAFE_METHODS, read_refusal, write_refusal
+
+logger = logging.getLogger("unbox.staff_guard")
 
 
 async def _json_body(request: Request) -> Optional[dict]:
@@ -46,7 +50,7 @@ def enforce_staff_scope(
     body: Optional[dict] = Depends(_json_body),
     session: Session = Depends(get_session),
 ) -> None:
-    if request.method in SAFE_METHODS:
+    if request.method == "OPTIONS":
         return
     auth = request.headers.get("authorization") or ""
     if not auth.lower().startswith("bearer "):
@@ -56,6 +60,26 @@ def enforce_staff_scope(
         user_id = UUID(str(payload.get("sub")))
     except Exception:
         return  # кривой или просроченный токен отсечёт get_current_user
+    if request.method in SAFE_METHODS:
+        # 01.12.2026: администратору «только просмотр» сервер отдаёт только
+        # расписание броней и его личное. Эта проверка стоит на КАЖДОМ чтении
+        # у всех вошедших, поэтому любой её собственный сбой не должен ронять
+        # сайт: при ошибке пропускаем запрос и пишем в журнал.
+        # Пропускаем при ошибке только сбой БАЗЫ (тогда и сама ручка не ответит).
+        # Решение «можно или нет» — снаружи try: ошибка в самом правиле не должна
+        # молча открывать всё администратору «только просмотр» (ревизия 01.12).
+        try:
+            reader = session.get(User, user_id)
+        except Exception:
+            logger.exception("[staff_guard] не прочитали пользователя — запрос пропущен")
+            return
+        path = request.scope.get("path") or request.url.path
+        if path.startswith(settings.API_V1_STR):
+            path = path[len(settings.API_V1_STR):]
+        reason = read_refusal(reader, path, session=session)
+        if reason:
+            raise HTTPException(status_code=403, detail=reason)
+        return
     user = session.get(User, user_id)
     if user is None:
         return

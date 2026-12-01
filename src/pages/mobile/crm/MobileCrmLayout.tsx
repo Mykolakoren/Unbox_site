@@ -1,7 +1,7 @@
 import { Navigate, NavLink, Outlet, useNavigate, useLocation, useNavigationType } from 'react-router-dom';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-    CalendarDays, Check, ChevronDown, ClipboardList, FileText, Users, Wallet,
+    CalendarDays, ClipboardList, FileText, Users, Wallet,
 } from 'lucide-react';
 import { useUserStore } from '../../../store/userStore';
 import { crmApi } from '../../../api/crm';
@@ -11,15 +11,14 @@ import { MobileCrmTour, CRM_TOUR_PREFIX } from './MobileCrmTour';
 import { NotificationsBell } from '../NotificationsBell';
 import { loginPathWithRedirect } from '../../../utils/loginRedirect';
 import { forceUnlockScroll } from '../useScrollLock';
-import { canUsePsyCrm, isBookingAdmin } from '../crmAccess';
+import { canUseMobileAdmin, canUsePsyCrm } from '../crmAccess';
 // Wave 1: шрифт IBM Plex и общие токены, как в клиентской оболочке /m.
 import { COLOR, FONT, TEXT, Z } from '../../../design/tokens';
 import { useTouchDensity } from '../../../hooks/useTouchDensity';
-import { Sheet } from '../../../components/ui/Sheet';
-import { ListGroup, ListRow } from '../../../components/ui/ListRow';
 import { Skeleton, SkeletonList } from '../../../components/ui/Skeleton';
 import { useCrmStore } from '../../../store/crmStore';
 import { CalendarSetupSheet } from './CalendarSetupSheet';
+import { WorkspaceBar, WORKSPACE_BAR_INK, type WorkspaceExtraItem } from '../WorkspaceSwitcher';
 
 /**
  * Mobile CRM shell — separate workspace from /m (cabinet).
@@ -28,6 +27,9 @@ import { CalendarSetupSheet } from './CalendarSetupSheet';
  * Заметки. «Анкета» и «Часы приёма» — в переключателе «Psy-CRM ▾» в шапке
  * (X2-07): он же уводит в «Мой кабинет» и, по роли, в «Админку». Стрелки
  * «←» в шапке больше нет — она путалась со стрелкой «назад» в карточке.
+ * Шаг 5 (30.11): сама полоса и шторка «Куда перейти» — общий WorkspaceBar
+ * (../WorkspaceSwitcher.tsx), один на три оболочки; отсюда приходят только
+ * пункты раздела: «Анкета», «Часы приёма», «Календарь и счета».
  * При переходе на новый экран прокрутка сбрасывается наверх, при «назад» —
  * восстанавливается (X5-08). Пока грузим пользователя — оболочка со
  * скелетоном, а не одинокий спиннер (X5-05).
@@ -46,7 +48,6 @@ export function MobileCrmLayout() {
         forceUnlockScroll();
     }, [location.pathname]);
     const [tourOpen, setTourOpen] = useState(false);
-    const [switcherOpen, setSwitcherOpen] = useState(false);
     useTouchDensity();
 
     // X5-08: прокручивается документ. Новый экран — сверху, «назад» —
@@ -140,9 +141,7 @@ export function MobileCrmLayout() {
                     width: '100%', maxWidth: 480, minHeight: '100vh', background: COLOR.paper,
                     fontFamily: FONT.sans, color: COLOR.ink,
                 }}>
-                    <div style={headerStyle}>
-                        <span style={{ ...switcherStyle, cursor: 'default' }}>Psy-CRM</span>
-                    </div>
+                    <WorkspaceBar current="crm" user={null} />
                     <div role="status" aria-busy="true" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 14 }}>
                         <span className="sr-only">Загружаем CRM…</span>
                         <Skeleton height={32} width="45%" />
@@ -161,8 +160,30 @@ export function MobileCrmLayout() {
         // на телефоне для всех ролей.
         // Админ без Psy-CRM — в свою мобильную админку, остальные — на /m.
         // <Navigate>, а не navigate() во время отрисовки (обход 10.10).
-        return <Navigate to={isBookingAdmin(currentUser) ? '/m/admin' : '/m'} replace />;
+        // Шаг 5 (30.11): «может ли в админку» — одно правило на все оболочки.
+        return <Navigate to={canUseMobileAdmin(currentUser) ? '/m/admin' : '/m'} replace />;
     }
+
+    // Пункты раздела в шторке «Куда перейти» — под общим списком разделов.
+    const sectionItems: WorkspaceExtraItem[] = [
+        {
+            key: 'profile', to: '/m/crm/profile', label: 'Анкета',
+            hint: 'Как вас видят клиенты в каталоге',
+            current: location.pathname.startsWith('/m/crm/profile'),
+        },
+        {
+            key: 'schedule', to: '/m/crm/schedule', label: 'Часы приёма',
+            hint: 'Когда к вам можно записаться на сайте',
+            current: location.pathname.startsWith('/m/crm/schedule'),
+        },
+        {
+            // 09.11: шторка подключения Google Календаря.
+            key: 'calendar', onClick: () => setCalendarOpen(true), label: 'Календарь и счета',
+            hint: calendarConnected === false
+                ? 'Google Календарь не подключён — подключить'
+                : 'Google Календарь, счета для оплаты',
+        },
+    ];
 
     return (
         <div style={{
@@ -184,32 +205,17 @@ export function MobileCrmLayout() {
                 color: COLOR.ink,
                 boxShadow: `0 0 0 1px ${COLOR.ink05}`,
             }}>
-                {/* Шапка рабочего места: «Psy-CRM ▾» и уведомления.
-                    В standalone-режиме iOS (сайт добавлен на экран «Домой»,
-                    status-bar black-translucent) контент начинается ПОД
-                    чёлкой — без safe-area-отступа шапка целиком пряталась
-                    под неё (скрин владельца 31.08). Тёмный фон заливает
-                    зону чёлки, текст начинается ниже — как в нативных
-                    приложениях. В обычном Safari env() = 0, ничего не
-                    меняется. */}
-                <div style={headerStyle}>
-                    {/* X2-07: подписанный переключатель разделов 44 px вместо
-                        стрелки «←», которая выглядела как «назад». */}
-                    <button
-                        type="button"
-                        onClick={() => setSwitcherOpen(true)}
-                        aria-haspopup="dialog"
-                        aria-expanded={switcherOpen}
-                        style={switcherStyle}
-                    >
-                        Psy-CRM
-                        <ChevronDown size={16} aria-hidden="true" />
-                    </button>
-                    <div style={{ flex: 1 }} />
-                    <NotificationsBell color={COLOR.onPanel} />
-                    {/* Wave 1: кнопка «десктоп» убрана, как в админке 02.06 и в
-                        /m/me (аудит G6-04, X2-03). */}
-                </div>
+                {/* Шапка рабочего места: «Psy-CRM ▾» и уведомления — общая полоса
+                    WorkspaceBar (шаг 5, 30.11). Отступ под «чёлку» iPhone она
+                    несёт сама (скрин владельца 31.08).
+                    Wave 1: кнопка «десктоп» убрана, как в админке 02.06 и в
+                    /m/me (аудит G6-04, X2-03). */}
+                <WorkspaceBar
+                    current="crm"
+                    user={currentUser}
+                    extraItems={sectionItems}
+                    right={<NotificationsBell color={WORKSPACE_BAR_INK} />}
+                />
 
                 <main data-mobile-scroll style={{ flex: 1, overflow: 'auto' }}>
                     <div key={location.pathname} className="mobile-page">
@@ -220,15 +226,6 @@ export function MobileCrmLayout() {
 
             <TabBar />
 
-            <SectionSwitcher
-                open={switcherOpen}
-                onClose={() => setSwitcherOpen(false)}
-                isAdmin={isBookingAdmin(currentUser)}
-                pathname={location.pathname}
-                onGo={(to) => { setSwitcherOpen(false); navigate(to); }}
-                onCalendar={() => { setSwitcherOpen(false); setCalendarOpen(true); }}
-                calendarConnected={calendarConnected}
-            />
             <CalendarSetupSheet open={calendarOpen} onClose={() => setCalendarOpen(false)} />
 
             {tourOpen && <MobileCrmTour onClose={() => setTourOpen(false)} />}
@@ -237,31 +234,6 @@ export function MobileCrmLayout() {
 }
 
 const AUTO_COMPLETE_EVERY_MS = 10 * 60 * 1000;
-
-const headerStyle: React.CSSProperties = {
-    // В standalone-режиме iOS контент начинается под чёлкой — тёмный фон
-    // заливает её, кнопки начинаются ниже (скрин владельца 31.08).
-    background: 'var(--color-panel)',
-    color: 'var(--color-on-panel)',
-    padding: 'calc(6px + env(safe-area-inset-top, 0px)) 12px 6px',
-    display: 'flex',
-    alignItems: 'center',
-    gap: 10,
-};
-
-const switcherStyle: React.CSSProperties = {
-    background: 'none',
-    border: 'none',
-    borderRadius: 8,
-    minHeight: 44, minWidth: 44,
-    padding: '0 8px',
-    display: 'flex', alignItems: 'center', gap: 6,
-    cursor: 'pointer',
-    color: 'var(--color-on-panel)',
-    fontFamily: 'inherit',
-    fontSize: 16,
-    fontWeight: 600,
-};
 
 /** Нижние вкладки (В4): Сегодня · Клиенты · Сессии · Финансы · Заметки. */
 function TabBar() {
@@ -288,69 +260,6 @@ function TabBar() {
         </nav>
     );
 }
-
-/**
- * «Psy-CRM ▾» (X2-07): куда перейти. Мой кабинет · CRM · Админка (только
- * по роли — как на сервере, isBookingAdmin) · Анкета · Часы приёма.
- * Текущий раздел отмечен галочкой.
- */
-function SectionSwitcher({ open, onClose, isAdmin, pathname, onGo, onCalendar, calendarConnected }: {
-    open: boolean;
-    onClose: () => void;
-    isAdmin: boolean;
-    pathname: string;
-    onGo: (to: string) => void;
-    /** 09.11: «Календарь и счета» — шторка подключения Google Календаря. */
-    onCalendar: () => void;
-    calendarConnected: boolean | null;
-}) {
-    const inProfile = pathname.startsWith('/m/crm/profile');
-    const inSchedule = pathname.startsWith('/m/crm/schedule');
-    const items: { to: string; label: string; hint: string; current: boolean }[] = [
-        { to: '/m/crm/today', label: 'CRM', hint: 'Сессии, клиенты, оплаты', current: !inProfile && !inSchedule },
-        ...(isAdmin ? [{ to: '/m/admin', label: 'Админка', hint: 'Брони, касса, пользователи', current: false }] : []),
-        { to: '/m/crm/profile', label: 'Анкета', hint: 'Как вас видят клиенты в каталоге', current: inProfile },
-        { to: '/m/crm/schedule', label: 'Часы приёма', hint: 'Когда к вам можно записаться на сайте', current: inSchedule },
-    ];
-    return (
-        <Sheet open={open} onClose={onClose} title="Куда перейти">
-            {/* 09.11 фаза 3 (общие файлы): строки — общий ListRow (как «Я»), текущий раздел —
-                aria-current + бирюзовая галочка справа. */}
-            <nav aria-label="Разделы">
-                <ListGroup bare>
-                    {/* Выход из CRM в личный кабинет — первым, как раньше кнопка в шапке. */}
-                    <ListRow
-                        onClick={() => onGo('/m')}
-                        aria-label="Мой кабинет"
-                        title="Мой кабинет"
-                        subtitle="Брони кабинетов, баланс, абонемент"
-                        chevron={false}
-                    />
-                    {items.map(it => (
-                        <ListRow
-                            key={it.to}
-                            onClick={() => onGo(it.to)}
-                            aria-current={it.current ? 'page' : undefined}
-                            title={it.label}
-                            subtitle={it.hint}
-                            trail={it.current ? <Check size={18} aria-hidden="true" style={{ color: 'var(--color-accent)', display: 'block' }} /> : undefined}
-                            chevron={false}
-                        />
-                    ))}
-                    <ListRow
-                        onClick={onCalendar}
-                        title="Календарь и счета"
-                        subtitle={calendarConnected === false
-                            ? 'Google Календарь не подключён — подключить'
-                            : 'Google Календарь, счета для оплаты'}
-                        chevron={false}
-                    />
-                </ListGroup>
-            </nav>
-        </Sheet>
-    );
-}
-
 
 function TabLink({ to, icon: Icon, label }: { to: string; icon: React.ElementType; label: string }) {
     return (

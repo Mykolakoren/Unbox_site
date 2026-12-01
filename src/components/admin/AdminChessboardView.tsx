@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
-import { backdateHours } from '../../utils/permissions';
+import { backdateHours, isViewOnlyStaff } from '../../utils/permissions';
 import { useUserStore } from '../../store/userStore';
 import { useBookingStore } from '../../store/bookingStore';
 import { LOCATIONS, RESOURCES, EXTRAS, availableExtrasForResource } from '../../utils/data';
@@ -298,7 +298,12 @@ export function AdminChessboardView() {
     // брони, к которой его привязала лента (бронь вне окна 5000 его не теряет и
     // не отдаёт чужим), у покрытых плюсом — чем покрыто. Нет сводки — как было.
     const allocIndex = useAllocationIndex(users, bookings);
+    const moneyHidden = useUserStore(s => isViewOnlyStaff(s.currentUser));
     const dueMap = useMemo(() => {
+        // «Только просмотр» (01.12.2026): балансы клиентов такому администратору сервер
+        // не отдаёт, и экран посчитал бы каждую бронь «к оплате» — ложная тревога.
+        // Денежных меток у него нет вовсе.
+        if (moneyHidden) return new Map<string, DueInfo>();
         const bal = new Map<string, number>();
         for (const u of users) {
             const v = Number((u as any).balance ?? 0);
@@ -307,7 +312,7 @@ export function AdminChessboardView() {
         }
         const balanceOf = (uid: string) => (bal.has(uid) ? bal.get(uid)! : null);
         return applyAllocation(computeDueByBooking(bookings, balanceOf), bookings, allocIndex, balanceOf);
-    }, [bookings, users, allocIndex]);
+    }, [bookings, users, allocIndex, moneyHidden]);
 
     // ── Bookings on selected date ─────────────────────────────────────────────
     const bookingsOnDate = useMemo(() => {
@@ -1519,7 +1524,7 @@ export function AdminChessboardView() {
                                         }
                                     />
                                 )}
-                                <BookingMoneyHints booking={selectedBooking} due={dueMap.get(selectedBooking.id)} />
+                                {!moneyHidden && <BookingMoneyHints booking={selectedBooking} due={dueMap.get(selectedBooking.id)} />}
                             </div>
                             {/* Pending hot-booking — Approve / Reject inline в попапе.
                                 Раньше эти кнопки были только в списке /admin/bookings,
@@ -2061,11 +2066,13 @@ export function AdminChessboardView() {
 
             {/* ── Legend ── */}
             <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs font-medium text-ink pt-2 pb-1 px-2 bg-white/60 rounded-lg backdrop-blur-sm border border-unbox-light" data-chess-legend>
+                {!moneyHidden && (<>
                 {/* Деньги (В2; знаки — решение владельца 03.10) — первыми: это главный вопрос у стойки. */}
                 <span className="ui-badge ui-badge--danger"><AlertCircle size={14} aria-hidden="true" />(!) к оплате 36 ₾ — взять с клиента</span>
                 <span className="ui-badge ui-badge--danger whitespace-normal h-auto py-1" title="Часть брони уже покрыта балансом клиента (например, скидкой за прошлую неделю) — взять только разницу"><AlertCircle size={14} aria-hidden="true" />(!) к оплате 11 ₾ из 20 — взять только разницу</span>
                 <span className="ui-badge ui-badge--ok whitespace-normal h-auto py-1" title="Деньги уже списаны с баланса, долга по брони нет. Списанная в долг — всегда «к оплате»"><Check size={14} strokeWidth={3} aria-hidden="true" />оплачено — деньги уже списаны, брать ничего не нужно</span>
                 <span className="ui-badge ui-badge--muted whitespace-normal h-auto py-1" title="Ещё не списано: баланса клиента хватает (скидка за прошлую неделю, предоплата), спишется само за 24 ч до начала"><CircleDashed size={14} aria-hidden="true" />с баланса — ещё не списано, баланса хватает, брать ничего не нужно</span>
+                </>)}
                 <LegendItem color="bg-[var(--status-ok-bg)] border-[var(--status-ok-fg)]/40" label={statusLabel('booking', 'confirmed', 'staff')} />
                 <LegendItem color="bg-[var(--status-danger-bg)] border-[var(--status-danger-fg)] border-dashed" label={statusLabel('booking', 'pending_approval', 'staff')} />
                 <LegendItem color="bg-[var(--status-pending-bg)] border-[var(--status-pending-fg)] border-dashed" label="На пересдаче" />
@@ -2180,7 +2187,7 @@ export function AdminChessboardView() {
                                 }
                             />
                         )}
-                        <BookingMoneyHints booking={selectedBooking} due={dueMap.get(selectedBooking.id)} />
+                        {!moneyHidden && <BookingMoneyHints booking={selectedBooking} due={dueMap.get(selectedBooking.id)} />}
                         {/* Recurring series banner — shows "Постоянная бронь · осталось N
                             сессий" plus a [Продлить] button when this booking is part
                             of a series. Future-count comes from /recurring-groups. */}
