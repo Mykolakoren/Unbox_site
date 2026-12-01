@@ -171,9 +171,21 @@ export function CrmSessions() {
     const monthStart = format(startOfMonth(currentMonth), 'yyyy-MM-dd');
     const monthEnd = format(endOfMonth(currentMonth), 'yyyy-MM-dd');
     const futureEnd = format(addDays(new Date(), 60), 'yyyy-MM-dd');
-    // Always use full month range + extend to future for upcoming sessions
-    const dateFrom = monthStart;
-    const dateTo = monthEnd > futureEnd ? monthEnd : futureEnd;
+    // Список «прошли»: дни выбранного месяца. В текущем месяце — ещё и прошлые
+    // 7 дней, даже если они в прошлом месяце (владелец 01.12.2026: «не вижу в CRM
+    // прошлой недели» — 1-го числа список начинался с сегодня и был пуст).
+    const weekAgoStr = format(addDays(new Date(), -7), 'yyyy-MM-dd');
+    const isCurrentMonth = monthStart === format(startOfMonth(new Date()), 'yyyy-MM-dd');
+    const listFrom = isCurrentMonth && weekAgoStr < monthStart ? weekAgoStr : monthStart;
+    // Грузим с запасом: и список, и неделю, которую листают стрелками (раньше
+    // неделя из прошлого месяца показывалась пустой — данных за неё не было),
+    // плюс сутки — сессии в базе по UTC, а дни на экране — по Батуми.
+    const weekFrom = format(startOfWeek(weekAnchor, { weekStartsOn: 1 }), 'yyyy-MM-dd');
+    const weekTo = format(endOfWeek(weekAnchor, { weekStartsOn: 1 }), 'yyyy-MM-dd');
+    const loadFrom = weekFrom < listFrom ? weekFrom : listFrom;
+    const dateFrom = format(addDays(new Date(`${loadFrom}T12:00:00`), -1), 'yyyy-MM-dd');
+    const listTo = monthEnd > futureEnd ? monthEnd : futureEnd;
+    const dateTo = weekTo > listTo ? weekTo : listTo;
 
     // /crm/sessions?new=1 — сразу открыть «Новую сессию», а параметр убрать,
     // чтобы «назад» и обновление страницы не открывали её снова.
@@ -261,7 +273,7 @@ export function CrmSessions() {
         setHighlightId(session.id);
         const ymd = utcNaiveToTbilisi(session.date)?.date;
         if (ymd) setWeekAnchor(new Date(`${ymd}T12:00:00`));
-        if (ymd && (ymd < dateFrom || ymd > dateTo)) {
+        if (ymd && (ymd < listFrom || ymd > dateTo)) {
             // Другой месяц — смена месяца сама перечитает список.
             setCurrentMonth(new Date(`${ymd}T12:00:00`));
         } else {
@@ -300,7 +312,7 @@ export function CrmSessions() {
         const groups: Record<string, typeof sessions> = {};
         filteredSessions.forEach((s) => {
             const day = format(parseSessionDate(s.date), 'yyyy-MM-dd');
-            if (day < todayStr && day >= monthStart && day <= monthEnd) {
+            if (day < todayStr && day >= listFrom && day <= monthEnd) {
                 if (!groups[day]) groups[day] = [];
                 groups[day].push(s);
             }
@@ -308,7 +320,7 @@ export function CrmSessions() {
         return statusFilter === 'all'
             ? Object.entries(groups).sort(([a], [b]) => a.localeCompare(b))
             : Object.entries(groups).sort(([a], [b]) => b.localeCompare(a));
-    }, [filteredSessions, todayStr, monthStart, monthEnd, statusFilter]);
+    }, [filteredSessions, todayStr, listFrom, monthEnd, statusFilter]);
 
     const stats = useMemo(() => {
         const monthSessions = sessions.filter((s) => {
