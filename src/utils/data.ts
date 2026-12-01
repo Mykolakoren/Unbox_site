@@ -358,7 +358,7 @@ export let SUBSCRIPTION_PLANS = [
         // Доп. пул (владелец 01.10): часы капсулы / «4 ч индивидуально» — только
         // капсула / только кабинеты. Сервер: subscription_sale.PLANS[...]
         // ['extra_hours' / 'extra_kind'] (сторож guard_tariffs_extra сверяет).
-        extraHours: 1,
+        extraHours: 0,   // часы капсулы с 01.12.2026 не продаются — капсул нет
         extraKind: 'capsule',
     },
     {
@@ -371,7 +371,7 @@ export let SUBSCRIPTION_PLANS = [
         formats: ['individual'],
         freeReschedules: 1,
         freezeDays: 0,
-        extraHours: 4,
+        extraHours: 0,   // часы капсулы с 01.12.2026 не продаются — капсул нет
         extraKind: 'capsule',
     },
     {
@@ -384,7 +384,7 @@ export let SUBSCRIPTION_PLANS = [
         formats: ['individual'],
         freeReschedules: 2,
         freezeDays: 7,
-        extraHours: 6,
+        extraHours: 0,   // часы капсулы с 01.12.2026 не продаются — капсул нет
         extraKind: 'capsule',
         perks: ['2 переноса позже суток']
     },
@@ -399,7 +399,7 @@ export let SUBSCRIPTION_PLANS = [
         formats: ['individual', 'group', 'intervision'],
         freeReschedules: 3,
         freezeDays: 30,
-        extraHours: 10,
+        extraHours: 0,   // часы капсулы с 01.12.2026 не продаются — капсул нет
         extraKind: 'capsule',
         perks: ['Приоритет', 'Внеурочный доступ', 'Рекомендация']
     },

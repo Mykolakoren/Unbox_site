@@ -43,19 +43,20 @@ const INDIVIDUAL_ROOMS = RESOURCES
 const INDIVIDUAL_DESC = INDIVIDUAL_ROOMS.length > 0
     ? `Кабинеты ${INDIVIDUAL_ROOMS.join(', ')}`
     : 'Индивидуальные кабинеты';
-// Большие залы (X3-20: было «залы 7, 8, 9», а 9 закрыт).
-const GROUP_ROOMS = RESOURCES
-    .filter(r => r.type === 'cabinet' && (r.capacity ?? 0) >= 20 && r.isActive !== false)
-    .filter(r => isResourceOpenOn(r, new Date()))
-    .map(r => r.name.replace(/^Кабинет\s*/, ''));
+// Кабинеты для групп — те, где разрешён групповой формат (с 01.12.2026 это 3 и 4
+// в UNBOX 99, до 12 и до 10 человек). Раньше — «залы 7, 8 · до 20 человек».
+const GROUP_ROOM_LIST = RESOURCES
+    .filter(r => r.type === 'cabinet' && (r.formats ?? []).includes('group') && r.isActive !== false)
+    .filter(r => isResourceOpenOn(r, new Date()));
+const GROUP_ROOMS = GROUP_ROOM_LIST.map(r => r.name.replace(/^Кабинет\s*/, ''));
+const GROUP_MAX = Math.max(0, ...GROUP_ROOM_LIST.map(r => r.capacity ?? 0));
 const GROUP_DESC = GROUP_ROOMS.length > 0
-    ? `Залы ${GROUP_ROOMS.join(', ')} · до 20 человек`
-    : 'До 20 человек';
+    ? `Кабинеты ${GROUP_ROOMS.join(', ')} · до ${GROUP_MAX} человек`
+    : 'Групповые кабинеты';
 
 const STANDARD_PRICES = [
     { label: 'Кабинет', price: 20, desc: INDIVIDUAL_DESC },
     { label: 'Группа', price: 35, desc: GROUP_DESC },
-    { label: 'Капсула', price: 10, desc: 'Одно место' },
 ];
 
 // ── Subscription Plans ───────────────────────────────────────────────────────
@@ -120,7 +121,7 @@ const PLAN_COPY: PlanCopy[] = [
         bonuses: [
             'Заморозка абонемента — 30 дней',
             'Кофе Меама — 10 капсул',
-            'Съёмка рилз — 1 час в любом филиале',
+            'Съёмка рилз — 1 час в центре',
             'Скидка на книги — 50%',
             'Массаж ШВЗ — 2 сеанса или фототерапия — 1 сеанс',
         ],
@@ -131,10 +132,10 @@ const PLAN_COPY: PlanCopy[] = [
         dataId: 'GROUP_MASTER',
         tagline: 'Для тренингов и воркшопов',
         features: [
-            'Групповые кабинеты (до 20 чел.)',
+            GROUP_ROOMS.length > 0 ? `Групповые кабинеты ${GROUP_ROOMS.join(' и ')} (до ${GROUP_MAX} чел.)` : 'Групповые кабинеты',
         ],
         bonuses: [
-            'Съёмка рилз — 1 час в любом филиале',
+            'Съёмка рилз — 1 час в центре',
             'Кофе Меама — 6 капсул',
             'Скидка на книги — 33%',
         ],
@@ -293,7 +294,7 @@ function GridHouseSubscriptions() {
                     <p style={{ fontSize: 16, color: GH.ink80, maxWidth: 620, margin: 0, lineHeight: 1.5 }}>
                         Абонемент — пакет часов, с которым час выходит дешевле.
                         Без абонемента — оплата по часам: кабинет <span className="num">{formatGel(20)}</span>,
-                        группа <span className="num">{formatGel(35)}</span>, капсула <span className="num">{formatGel(10)}</span>.
+                        группа <span className="num">{formatGel(35)}</span>.
                     </p>
                 </div>
 
@@ -311,7 +312,7 @@ function GridHouseSubscriptions() {
                     </div>
                     <p style={{ fontSize: 14, color: GH.ink60, margin: '12px 0 0', lineHeight: 1.5, maxWidth: 760 }}>
                         Цена часа — стоимость абонемента, делённая на его часы (у «Профи+» — 40 основных
-                        и 2 бонусных). Часы в капсуле и 4 индивидуальных часа «Группового мастера» идут
+                        и 2 бонусных). 4 индивидуальных часа «Группового мастера» идут
                         сверху и в этот расчёт не входят.
                     </p>
                 </section>
@@ -321,7 +322,7 @@ function GridHouseSubscriptions() {
                     <SectionTitle m={inShell} id="subs-std">Без абонемента</SectionTitle>
                     <div style={{
                         display: 'grid',
-                        gridTemplateColumns: wide ? 'repeat(3, minmax(0, 1fr))' : 'minmax(0, 1fr)',
+                        gridTemplateColumns: wide ? `repeat(${STANDARD_PRICES.length}, minmax(0, 1fr))` : 'minmax(0, 1fr)',
                         gap: 1, background: GH.ink10, border: ghsubHairline,
                         ...(inShell ? M_GROUP : null),
                     }}>
@@ -394,8 +395,8 @@ function GridHouseSubscriptions() {
                             <div style={{ fontWeight: 600, fontSize: 16, marginBottom: 4 }}>Приветственный бонус</div>
                             <div style={{ fontSize: 14, color: GH.ink60, marginBottom: 12, lineHeight: 1.55 }}>
                                 При регистрации мы дарим <strong style={{ color: GH.ink, fontWeight: 600 }}>1 бесплатный час</strong> аренды.
-                                Им можно оплатить <strong style={{ color: GH.ink, fontWeight: 600 }}>любую</strong> бронь — кабинет, капсулу
-                                или групповой формат: первый час брони будет бесплатным. Если бронь длиннее —
+                                Им можно оплатить <strong style={{ color: GH.ink, fontWeight: 600 }}>любую</strong> бронь — индивидуальную
+                                или групповую: первый час брони будет бесплатным. Если бронь длиннее —
                                 остальное оплачивается как обычно. В часы пик (9:00–10:00 и 20:00–22:00) — только
                                 надбавка +5 ₾/ч, как по абонементу. При действующем абонементе приветственный
                                 час тратится на бронь до 1 часа.

@@ -202,8 +202,20 @@ def _cancel(s, admin, b):
     s.commit()
 
 
+# Часы капсулы, которые тарифы давали до 01.12.2026. С 01.12 они не продаются
+# (капсул в UNBOX 99 нет), но у купивших раньше остаток есть — механика пула
+# (капсула первой, возврат в свой пул, перенос остатка при продлении) для них
+# должна работать как прежде. Сторож строит такой «старый» абонемент явно.
+LEGACY_CAPSULE_HOURS = {"TRIAL": 1.0, "WARM_START": 4.0, "REGULAR_PRACTITIONER": 6.0, "PRO_PLUS": 10.0}
+
+
 def _sub_with(plan, **over):
-    return H._sub(plan, **over)
+    sub = H._sub(plan)
+    legacy = LEGACY_CAPSULE_HOURS.get(plan)
+    if legacy:
+        sub = P.update(sub, extra_kind="capsule", extra_hours_total=legacy,
+                       extra_hours_remaining=legacy, extra_hours_used=0.0)
+    return P.update(sub, **over) if over else sub
 
 
 @_scenario
@@ -456,11 +468,12 @@ def test_renewal_carries_extra_pool_and_never_loses_hours():
     from app.services.subscription_sale import sell_subscription
     s = H._db()
     admin = _admin_user(s)
-    # капсула → капсула: Тёплый (осталось 3 капсульных) → Профи+: 10 + 3
+    # капсула → капсула: Тёплый (осталось 3 капсульных) → Профи+. С 01.12.2026 новый
+    # тариф часов капсулы не даёт, но купленный остаток (3) переносится и не сгорает.
     u = H._user(s, sub=_sub_with("WARM_START", extra_hours_remaining=3.0, extra_hours_used=1.0), balance=1000.0)
     sell_subscription(s, u, "PRO_PLUS", "balance", admin); s.commit()
     snap = _snap(s, u)
-    assert snap["xrem"] == 13.0 and snap["xtotal"] == 13.0 and snap["xused"] == 0.0, snap
+    assert snap["xrem"] == 3.0 and snap["xtotal"] == 3.0 and snap["xused"] == 0.0, snap
     assert snap["main"] == 10 + 40 + 2, snap  # 10 основного от Тёплого + 40 + 2 бонус
     _check_pool(s, u)
     # капсула → Групповой мастер: капсульные часы уходят в основной пул (бонусом)
@@ -470,13 +483,20 @@ def test_renewal_carries_extra_pool_and_never_loses_hours():
     assert P.extra_kind(sub2) == "individual" and _g(sub2, "extra_hours_remaining") == 4.0
     assert abs(_g(sub2, "remaining_hours") - (20 + 10 + 3)) < 0.01, _g(sub2, "remaining_hours")
     _check_pool(s, u2)
-    # новая покупка без старого абонемента — доп. пул по тарифу
+    # новая покупка без старого абонемента: часов капсулы с 01.12.2026 не продаём
+    # (капсул нет), а «4 ч индивидуально» у Группового мастера — как раньше
     u3 = H._user(s, balance=1000.0)
     sell_subscription(s, u3, "REGULAR_PRACTITIONER", "balance", admin); s.commit()
     sub3 = s.get(User, u3.id).subscription
-    assert (P.extra_kind(sub3), _g(sub3, "extra_hours_total")) == ("capsule", 6.0)
-    assert sub3["extraHoursRemaining"] == 6.0 and sub3["extra_hours_remaining"] == 6.0, "нет обоих диалектов"
+    assert _g(sub3, "extra_hours_total") == 0.0 and _g(sub3, "extra_hours_remaining") == 0.0, \
+        f"новый абонемент снова даёт часы капсулы, которой нет: {sub3}"
     _check_pool(s, u3)
+    u4 = H._user(s, balance=1000.0)
+    sell_subscription(s, u4, "GROUP_MASTER", "balance", admin); s.commit()
+    sub4 = s.get(User, u4.id).subscription
+    assert (P.extra_kind(sub4), _g(sub4, "extra_hours_total")) == ("individual", 4.0)
+    assert sub4["extraHoursRemaining"] == 4.0 and sub4["extra_hours_remaining"] == 4.0, "нет обоих диалектов"
+    _check_pool(s, u4)
 
 
 @_scenario
@@ -836,8 +856,9 @@ def test_topup_extra_only_and_logged():
 
 def test_plans_extra_values_and_frontend_mirror():
     from app.services.subscription_sale import PLANS
-    want = {"TRIAL": (1, "capsule"), "WARM_START": (4, "capsule"), "REGULAR_PRACTITIONER": (6, "capsule"),
-            "PRO_PLUS": (10, "capsule"), "GROUP_MASTER": (4, "individual")}
+    # 01.12.2026: часы капсулы не продаются (капсул нет) — у капсульных тарифов 0.
+    want = {"TRIAL": (0, "capsule"), "WARM_START": (0, "capsule"), "REGULAR_PRACTITIONER": (0, "capsule"),
+            "PRO_PLUS": (0, "capsule"), "GROUP_MASTER": (4, "individual")}
     for pid, (h, kind) in want.items():
         assert (PLANS[pid]["extra_hours"], PLANS[pid]["extra_kind"]) == (h, kind), (pid, PLANS[pid])
     data = _read("src/utils/data.ts")
@@ -847,6 +868,20 @@ def test_plans_extra_values_and_frontend_mirror():
         j = block.find("\n    },", i)
         item = block[i:j]
         assert f"extraHours: {h}," in item and f"extraKind: '{kind}'" in item, f"сайт не совпадает с сервером: {pid}"
+
+
+def test_old_capsule_script_cannot_apply_again():
+    """Разовый скрипт 01.10 хранит тарифы с часами капсулы. С 01.12 их не продаём —
+    повторный запуск с записью выдал бы часы капсулы всем новым абонементам."""
+    src = open(os.path.join(_BACKEND, "scripts", "tariffs_extra_pool_2026_10.py"), encoding="utf-8").read()
+    main = src[src.index('if __name__ == "__main__":'):]
+    assert 'if "--apply" in sys.argv:' in main and "sys.exit(run(False))" in main, \
+        "разовый скрипт часов капсулы снова можно запустить с записью"
+    page = _read("src/pages/SubscriptionsPage.tsx")
+    assert "{ label: 'Капсула'" not in page and "капсула <span" not in page, "на странице тарифов снова цена капсулы"
+    kb = _read("src/pages/mobile/admin/MobileAdminKB.tsx") + _read("src/pages/admin/KnowledgeBase.tsx")
+    assert "капсула 10 ₾" not in kb and "'Индивидуальный · Капсула'" not in kb and "часа капсула" not in kb, \
+        "в базе знаний админов снова капсулы"
 
 
 def test_extra_pool_script_catalog_equals_plans():
@@ -861,9 +896,13 @@ def test_extra_pool_script_catalog_equals_plans():
     spec.loader.exec_module(mod)
     assert set(mod.EXTRA_BY_PLAN) == set(PLANS) == set(mod.PLAN_INFO), \
         (set(mod.EXTRA_BY_PLAN), set(PLANS), set(mod.PLAN_INFO))
+    # Скрипт — разовое начисление 01.10.2026 по тарифам ТОГО времени (с часами
+    # капсулы). С 01.12 капсульных часов в тарифах нет, поэтому сверяем копию с
+    # тарифами на 01.10 (LEGACY_CAPSULE_HOURS), а не с нынешними.
     for pid, p in PLANS.items():
-        assert mod.EXTRA_BY_PLAN[pid] == (p["extra_kind"], float(p["extra_hours"])), \
-            f"EXTRA_BY_PLAN[{pid}] = {mod.EXTRA_BY_PLAN[pid]} != PLANS ({p['extra_kind']}, {p['extra_hours']})"
+        hours = LEGACY_CAPSULE_HOURS.get(pid, float(p["extra_hours"]))
+        assert mod.EXTRA_BY_PLAN[pid] == (p["extra_kind"], float(hours)), \
+            f"EXTRA_BY_PLAN[{pid}] = {mod.EXTRA_BY_PLAN[pid]} != тарифы на 01.10 ({p['extra_kind']}, {hours})"
         want = dict(hours=p["hours"], bonus=p["bonus_hours"], price=p["price"], days=p["duration_days"], name=p["name"])
         assert mod.PLAN_INFO[pid] == want, f"PLAN_INFO[{pid}] = {mod.PLAN_INFO[pid]} != {want}"
 

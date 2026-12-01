@@ -44,23 +44,27 @@ from app.services import subscription_pool, wallet
 # Групповой 0. Тратит reschedule_booking (services/subscription_perks.py).
 # freeze_days — бюджет дней заморозки «как на сайте» (владелец 01.10):
 # Регулярный 7, Профи+ 30, остальные 0. Бюджет делится на несколько пауз.
-# extra_hours / extra_kind — доп. пул (владелец 01.10, шаг 4): часы капсулы
-# Пробный 1, Тёплый 4, Регулярный 6, Профи+ 10; у Группового мастера
+# extra_hours / extra_kind — доп. пул (владелец 01.10, шаг 4): у Группового мастера
 # «4 ч индивидуально» — только кабинеты, индивидуальный формат. Порядок
 # списания — services/subscription_pool.plan_split.
+# Часы КАПСУЛЫ (были: Пробный 1, Тёплый 4, Регулярный 6, Профи+ 10) с 01.12.2026
+# не продаются: капсул в UNBOX 99 нет (владелец: «из тарифов и абонементов убираем
+# капсулы»). Цена тарифов прежняя. extra_kind="capsule" оставлен нарочно: тем, кто
+# купил раньше, остаток часов капсулы при продлении переносится как раньше (судьбу
+# этих часов решает владелец, задним числом не меняем).
 PLANS: dict[str, dict] = {
     "TRIAL": dict(name="Пробный", hours=4, bonus_hours=0, price=70, duration_days=14,
                   discount_percent=0, formats=["individual"], free_reschedules=0, freeze_days=0,
-                  extra_hours=1, extra_kind="capsule"),
+                  extra_hours=0, extra_kind="capsule"),
     "WARM_START": dict(name="Тёплый старт", hours=10, bonus_hours=0, price=180, duration_days=30,
                        discount_percent=10, formats=["individual"], free_reschedules=1, freeze_days=0,
-                       extra_hours=4, extra_kind="capsule"),
+                       extra_hours=0, extra_kind="capsule"),
     "REGULAR_PRACTITIONER": dict(name="Регулярный практик", hours=20, bonus_hours=0, price=350,
                                  duration_days=30, discount_percent=15, formats=["individual"],
-                                 free_reschedules=2, freeze_days=7, extra_hours=6, extra_kind="capsule"),
+                                 free_reschedules=2, freeze_days=7, extra_hours=0, extra_kind="capsule"),
     "PRO_PLUS": dict(name="Профи+", hours=40, bonus_hours=2, price=650, duration_days=45,
                      discount_percent=20, formats=["individual", "group", "intervision"],
-                     free_reschedules=3, freeze_days=30, extra_hours=10, extra_kind="capsule"),
+                     free_reschedules=3, freeze_days=30, extra_hours=0, extra_kind="capsule"),
     "GROUP_MASTER": dict(name="Групповой мастер", hours=20, bonus_hours=0, price=450, duration_days=45,
                          discount_percent=25, formats=["group"], free_reschedules=0, freeze_days=0,
                          extra_hours=4, extra_kind="individual"),
