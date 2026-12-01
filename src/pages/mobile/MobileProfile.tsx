@@ -4,6 +4,7 @@ import { BookOpen, Briefcase, Building2, ClipboardCheck, Eye, Gift, HelpCircle, 
 import { useUserStore } from '../../store/userStore';
 import { bonusesApi, type Bonus } from '../../api/bonuses';
 import { RESOURCES, LOCATIONS } from '../../utils/data';
+import { isLocationStillRunning } from '../../utils/locationDates';
 import { getFavoriteCabinet, setFavoriteCabinet } from './favoriteCabinet';
 import { fmtHours, subscriptionOverview } from '../../utils/paymentPriority';
 import { extraPoolLabel } from '../../utils/subscriptionHours';
@@ -220,7 +221,8 @@ export function MobileProfile() {
 
             <Group title="Помощь">
                 <MenuRow icon={<BookOpen size={18} />} label="Правила бронирования" onClick={() => navigate('/m/booking-rules')} />
-                {LOCATIONS.filter(l => l.id !== 'neo_school').map(loc => (
+                {/* Только работающие центры: Палиашвили и Абусеридзе закрыты (01.12.2026). */}
+                {LOCATIONS.filter(l => l.id !== 'neo_school' && isLocationStillRunning(l.id)).map(loc => (
                     <MenuLink
                         key={loc.id}
                         href={mapsUrl(loc) ?? '#'}

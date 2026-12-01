@@ -33,3 +33,12 @@ export function canBookRoomFor(room: RoomLike | string | undefined | null, userI
     if (ids.length === 0) return true;
     return !!userId && ids.includes(String(userId));
 }
+
+/** Закреплённые кабинеты — в аренду не сдаются, поэтому в RESOURCES (utils/data.ts — список
+ *  того, что можно забронировать) их нет нарочно. Здесь — только чтобы сказать человеку,
+ *  что кабинет в центре есть и он занят (владелец 01.12.2026: «показывай, но
+ *  занятым»), пока список кабинетов с сервера не загружен. Кто «свой» и настоящую
+ *  занятость решает сервер (Resource.allowed_user_ids, /bookings/public). */
+export const PINNED_ROOMS: ReadonlyArray<{ id: string; name: string; locationId: string }> = [
+    { id: 'unbox_99_room_1', name: 'Кабинет 1', locationId: 'unbox_99' },
+];

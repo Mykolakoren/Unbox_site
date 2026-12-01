@@ -13,7 +13,8 @@ UNBOX 99», нужно короткое объявление и «как най�
   B  вошедший видит окно «Unbox переехал» один раз — и тот, кто закрыл ноябрьское;
   C  на открытых страницах нет адресов закрытых центров: описание сайта для
      поисковиков, подвал главной, анкета специалиста;
-  D  адрес и ссылка на карту — в одном месте;
+  D  адрес и ссылка на карту — в одном месте; ссылка ведёт в точку дома по координатам,
+     а не ищет адрес текстом (так она приводила не туда); «Как найти» — без кода двери;
   E  экран узнаёт «только просмотр» так же, как сервер;
   F  такому администратору из админки открыто одно расписание броней — на
      компьютере и на телефоне, любой другой раздел уводит туда;
@@ -89,12 +90,80 @@ def test_c_no_closed_centers_on_public_pages():
     assert "OFFLINE_UNBOX_99" in formats
 
 
+def _node(script: str) -> str:
+    import subprocess
+    r = subprocess.run(["node", "--experimental-strip-types", "--no-warnings", "--input-type=module", "-e", script],
+                       capture_output=True, text=True, cwd=ROOT, timeout=60)
+    assert r.returncode == 0, f"node: {r.stderr[-400:]}"
+    return r.stdout.strip()
+
+
 def test_d_address_in_one_place():
     src = _code("src/utils/centerNotice.ts")
     assert "export const UNBOX_99_ADDRESS = 'Парнаваз Мепе, 99';" in src
-    assert "google.com/maps/search/?api=1&query=" in src and "encodeURIComponent('Парнаваз Мепе 99, Батуми')" in src
+    assert "export const UNBOX_99_MAP_URL = locationMapUrl({ id: 'unbox_99' }) as string;" in src, \
+        "ссылка объявления на карту снова собрана мимо общей функции"
     for rel in ("src/components/public/CenterNotice.tsx", "src/components/MoveNotice.tsx"):
         assert "google.com/maps" not in _code(rel), f"{rel}: своя ссылка на карту мимо utils/centerNotice.ts"
+
+
+def test_d_map_link_points_at_the_building():
+    """Владелец 01.12: «точка на карте из объявления открывается некорректно, не в том месте».
+    Ссылка искала адрес по-русски текстом — Google показывал список посторонних мест."""
+    import json
+    import pathlib
+    # ни один экран не собирает ссылку на карту сам — только utils/mapLink.ts
+    own = []
+    for path in pathlib.Path(ROOT, "src").rglob("*.ts*"):
+        rel = str(path.relative_to(ROOT))
+        if rel != "src/utils/mapLink.ts" and "google.com/maps" in _code(rel):
+            own.append(rel)
+    assert not own, f"ссылку на карту снова собирают по-своему (поиск по тексту адреса ведёт не туда): {own}"
+    out = json.loads(_node("""
+import { locationMapUrl } from './src/utils/mapLink.ts';
+console.log(JSON.stringify({
+  center: locationMapUrl({ id: 'unbox_99', name: 'UNBOX 99', address: 'Парнаваз Мепе, 99' }),
+  bare: locationMapUrl({ id: 'unbox_99' }),
+  withGeo: locationMapUrl({ id: 'x', name: 'Зал', address: 'ул. Пример, 1', lat: 41.5, lng: 41.7 }),
+  zeroGeo: locationMapUrl({ id: 'x', name: 'Зал', address: 'ул. Пример, 1', lat: 0, lng: 0 }),
+  old: locationMapUrl({ id: 'unbox_uni', name: 'Unbox Uni', address: 'Тбел Абусеридзе, 38' }),
+  none: locationMapUrl(null), empty: locationMapUrl({ id: 'y' }),
+}));
+"""))
+    want = "https://www.google.com/maps/search/?api=1&query=41.6458107%2C41.6322462"
+    assert out["center"] == want and out["bare"] == want, \
+        f"ссылка на UNBOX 99 ведёт не в точку дома 99 (ул. Царя Парнаваза, у Меликишвили): {out['center']}"
+    assert "%D0%9F%D0%B0%D1%80%D0%BD%D0%B0%D0%B2%D0%B0%D0%B7" not in out["center"], "в ссылке на UNBOX 99 снова поиск по тексту адреса"
+    assert out["withGeo"].endswith("query=41.5%2C41.7"), out["withGeo"]
+    assert "query=41.5" not in out["zeroGeo"] and "0%2C0" not in out["zeroGeo"], "координаты 0,0 — это «нет координат», а не точка в океане"
+    assert out["old"].startswith("https://www.google.com/maps/search/?api=1&query=") and "38" in __import__("urllib.parse").parse.unquote(out["old"])
+    assert out["none"] is None and out["empty"] is None
+    for rel in ("src/pages/mobile/bookingView.ts", "src/pages/LocationDetailsPage.tsx", "src/pages/CabinetPage.tsx",
+                "src/pages/DashboardOverview.tsx"):
+        assert "locationMapUrl(" in _code(rel), f"{rel}: кнопка «на карте / Маршрут» мимо общей функции"
+
+
+def test_d_how_to_find_without_secrets():
+    """«Как найти» — путь от улицы до двери со схемы владельца. Кода двери и пароля Wi-Fi
+    в открытом коде сайта быть не должно."""
+    src = _read("src/utils/data.ts")
+    block = src[src.index("id: 'unbox_99', name: 'UNBOX 99'"):src.index("{ id: 'unbox_one'")]
+    block = block[block.index("entry: ["):]
+    assert "import " not in src.split("export const LOCATIONS")[0].replace("import type", ""), \
+        "data.ts снова тянет другие файлы проекта — сторожа запускают его отдельно, и он должен оставаться самостоятельным"
+    assert "справа от дома 99" in block and "поверните налево" in block and "@UnboxCenter" in block
+    low = block.lower()
+    for word in ("код ", "код:", "пароль", "wi-fi", "wifi", "#"):
+        assert word not in low, f"в «Как найти» попало то, чему нельзя быть в открытом коде сайта: {word!r}"
+    assert not re.search(r"\d{4}", block), "в «Как найти» четыре цифры подряд — не код ли это двери?"
+    assert os.path.exists(os.path.join(ROOT, "public", "img", "unbox99-how-to-find.png")), "схемы «Как нас найти» нет в сборке"
+    page = _code("src/pages/LocationDetailsPage.tsx")
+    assert 'id="how-to-find"' in page and "howToFind.map(" in page and "src={UNBOX_99_SCHEME_IMG}" in page, \
+        "на странице центра нет блока «Как найти»"
+    assert "LOCATIONS.find(l => l.id === location.id)?.entry" in page, \
+        "шаги на странице центра и «Как войти» в карточке брони должны браться из одного места"
+    prof = _code("src/pages/mobile/MobileProfile.tsx")
+    assert "l.id !== 'neo_school' && isLocationStillRunning(l.id)" in prof, "в «Помощи» профиля снова адреса закрытых центров"
 
 
 def test_e_screen_reads_view_only_like_server():

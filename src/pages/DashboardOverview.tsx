@@ -16,6 +16,7 @@ import type { BookingHistoryItem } from '../store/types';
 import { paymentLine } from './mobile/bookingView';
 import { activeBonusHours } from '../utils/paymentPriority';
 import { extraPoolLabel } from '../utils/subscriptionHours';
+import { locationMapUrl } from '../utils/mapLink';
 
 /**
  * «Обзор» кабинета клиента на компьютере (/dashboard).
@@ -28,10 +29,6 @@ import { extraPoolLabel } from '../utils/subscriptionHours';
  * Кто ещё не может бронировать — сверху статус анкеты.
  */
 
-/** Адрес для карты: «Палиашвили, 4, Батуми». */
-function mapsUrl(address: string): string {
-    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${address}, Батуми`)}`;
-}
 
 /** Начало брони (местное время) из даты «YYYY-MM-DD…» и «HH:MM». */
 function startOf(b: BookingHistoryItem): Date | null {
@@ -158,7 +155,7 @@ export function DashboardOverview() {
                                 <div className="mt-5 flex flex-wrap gap-2">
                                     {nextLoc?.address && (
                                         <a
-                                            href={mapsUrl(nextLoc.address)}
+                                            href={locationMapUrl(nextLoc) ?? undefined}
                                             target="_blank"
                                             rel="noopener noreferrer"
                                             className="ui-btn ui-btn--secondary ui-btn--touch"

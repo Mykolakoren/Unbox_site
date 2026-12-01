@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { useBookingStore } from '../store/bookingStore';
-import { isPinnedRoom } from '../utils/roomAccess';
+import { isPinnedRoom, PINNED_ROOMS } from '../utils/roomAccess';
 import { MapPin } from 'lucide-react';
 import { GH, GH_SANS, GH_MONO } from '../hooks/useDesignFlag';
 import { PRICING_CONFIG } from '../utils/pricingConfig';
@@ -15,6 +15,9 @@ import { MobilePageHeader } from '../components/ui/PageHeader';
 import { PublicHeader } from '../components/public/PublicHeader';
 import { PhotoLightbox } from '../components/catalog/PhotoLightbox';
 import { PhotoStrip } from '../components/catalog/PhotoStrip';
+import { locationMapUrl } from '../utils/mapLink';
+import { UNBOX_99_SCHEME_IMG } from '../utils/centerNotice';
+import { LOCATIONS } from '../utils/data';
 import { useCatalogPath, useInMobileShell } from '../utils/catalogPath';
 import { photoVariant } from '../utils/cabinetPhotos';
 import { useMediaQuery } from '../hooks/useMediaQuery';
@@ -114,6 +117,22 @@ export function LocationDetailsPage() {
     const locationResources = resources
         .filter(r => r.locationId === id && r.isActive !== false && !isPinnedRoom(r))
         .sort((a, b) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999));
+    // Закреплённый кабинет (кабинет 1 в UNBOX 99) — владелец 01.12.2026: «показывай,
+    // но занятым». В списке сдаваемых его нет (ни цены, ни кнопки брони) — отдельной
+    // строкой говорим, что он есть и занят.
+    // Гостю список кабинетов с сервера не грузится (страница живёт на встроенном
+    // списке сдаваемых) — поэтому имена закреплённых берём и из PINNED_ROOMS.
+    const pinnedNames = [...new Set([
+        ...resources.filter(r => r.locationId === id && r.isActive !== false && isPinnedRoom(r))
+            .sort((a, b) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999)).map(r => r.name),
+        ...PINNED_ROOMS.filter(r => r.locationId === id).map(r => r.name),
+    ])];
+    const pinnedNote = pinnedNames.length > 0 ? (
+        <p data-pinned-rooms style={{ margin: '0 0 24px', fontSize: TEXT.small, lineHeight: 1.45, color: COLOR.ink60 }}>
+            <b style={{ fontWeight: 600, color: COLOR.ink80 }}>{pinnedNames.join(', ')} — занят.</b>{' '}
+            Это кабинет специалистов центра, в аренду он не сдаётся.
+        </p>
+    ) : null;
 
     // Порядок фото (G2-14): фото центра → по одному лучшему кадру каждого
     // кабинета → общие зоны (ресепшн, коридор, кухня — владелец 26.05) →
@@ -148,6 +167,7 @@ export function LocationDetailsPage() {
         <GridHouseLocationDetails
             location={location}
             locationResources={locationResources}
+            pinnedNote={pinnedNote}
             allPhotos={allPhotos}
             handleBookResource={handleBookResource}
             headers={headers(location.name)}
@@ -168,6 +188,8 @@ const ghldHairline = `1px solid ${GH.ink10}`;
 interface GridHouseLocationDetailsProps {
     location: any;
     locationResources: any[];
+    /** Строка про закреплённый кабинет («Кабинет 1 — занят»), если он есть. */
+    pinnedNote: React.ReactNode;
     allPhotos: string[];
     handleBookResource: (id: string) => void;
     headers: React.ReactNode;
@@ -176,7 +198,7 @@ interface GridHouseLocationDetailsProps {
 }
 
 function GridHouseLocationDetails({
-    location, locationResources, allPhotos, handleBookResource, headers, inShell, toCatalog,
+    location, locationResources, pinnedNote, allPhotos, handleBookResource, headers, inShell, toCatalog,
 }: GridHouseLocationDetailsProps) {
     const [galleryIndex, setGalleryIndex] = useState<number | null>(null);
     const wide = useMediaQuery('(min-width: 768px)');
@@ -185,7 +207,9 @@ function GridHouseLocationDetails({
     const minRate = locationResources.length > 0
         ? Math.min(...locationResources.map(r => r.hourlyRate || 0))
         : null;
-    const mapHref = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${location.name} ${location.address} Batumi`)}`;
+    const mapHref = locationMapUrl(location) ?? undefined;
+    // «Как найти» — шаги из данных центра (те же, что «Как войти» в карточке брони).
+    const howToFind: string[] = LOCATIONS.find(l => l.id === location.id)?.entry ?? [];
 
     return (
         <div style={{ fontFamily: GH_SANS, color: GH.ink, minHeight: inShell ? undefined : '100vh', background: GH.paper }}>
@@ -325,6 +349,7 @@ function GridHouseLocationDetails({
                         </ListGroup>
                     </div>
                 )}
+                {inShell && pinnedNote}
                 {!inShell && locationResources.length > 0 && (
                     <section style={{ marginBottom: 40 }} aria-labelledby="loc-rooms">
                         <h2 id="loc-rooms" style={{ ...ghldMono, fontWeight: 500, color: GH.ink60, margin: '0 0 12px' }}>Кабинеты и пространства</h2>
@@ -401,6 +426,37 @@ function GridHouseLocationDetails({
                                     )}
                                 </div>
                             ))}
+                        </div>
+                    </section>
+                )}
+                {!inShell && pinnedNote}
+
+                {/* «Как найти» (владелец 01.12.2026): путь от улицы до двери — словами и схемой.
+                    Вход со двора, с улицы его не видно: одного адреса на карте мало. */}
+                {howToFind.length > 0 && (
+                    <section id="how-to-find" style={{ marginBottom: inShell ? 24 : 40 }} aria-labelledby="loc-how">
+                        <h2 id="loc-how" style={{ ...ghldMono, fontWeight: 500, color: GH.ink60, margin: '0 0 12px' }}>Как найти</h2>
+                        <div style={{
+                            display: 'grid', gap: narrow ? 16 : 32, alignItems: 'start',
+                            gridTemplateColumns: narrow ? 'minmax(0, 1fr)' : 'minmax(0, 320px) minmax(0, 1fr)',
+                        }}>
+                            {location.id === 'unbox_99' && <img
+                                src={UNBOX_99_SCHEME_IMG}
+                                alt="Схема: с улицы Парнаваз Мепе проход между домами справа от дома 99, во дворе налево, первый подъезд слева — вход в Unbox"
+                                width={2160} height={2880} loading="lazy" decoding="async"
+                                style={{ display: 'block', width: '100%', maxWidth: 360, height: 'auto', borderRadius: RADIUS.control }}
+                            />}
+                            <div style={{ minWidth: 0 }}>
+                                <ol style={{ margin: 0, paddingLeft: 20, display: 'grid', gap: 8, fontSize: TEXT.body, lineHeight: 1.45, color: COLOR.ink }}>
+                                    {howToFind.map(line => <li key={line}>{line}</li>)}
+                                </ol>
+                                {mapHref && (
+                                    <a href={mapHref} target="_blank" rel="noopener noreferrer"
+                                       className="ui-btn ui-btn--secondary ui-btn--touch" style={{ marginTop: 16, display: 'inline-flex' }}>
+                                        <MapPin size={18} aria-hidden="true" /> Открыть на карте
+                                    </a>
+                                )}
+                            </div>
                         </div>
                     </section>
                 )}

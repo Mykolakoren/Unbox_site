@@ -32,6 +32,7 @@ import { MobilePageHeader } from '../components/ui/PageHeader';
 import { Button } from '../components/ui/Button';
 import { PhotoLightbox } from '../components/catalog/PhotoLightbox';
 import { PhotoStrip } from '../components/catalog/PhotoStrip';
+import { locationMapUrl } from '../utils/mapLink';
 
 export function CabinetPage() {
     const { resourceId } = useParams<{ resourceId: string }>();
@@ -145,7 +146,7 @@ export function CabinetPage() {
                         </h1>
 
                         <a
-                            href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${location.name} ${location.address} Batumi`)}`}
+                            href={locationMapUrl(location) ?? undefined}
                             target="_blank" rel="noopener noreferrer"
                             style={{
                                 marginTop: inShell ? 0 : 8,

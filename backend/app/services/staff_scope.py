@@ -309,6 +309,60 @@ def room_access_reason(session: Session, resource_id: str, booking_owner_uuid) -
     )
 
 
+# Закреплённый кабинет на общих экранах занятости (решение владельца 01.12.2026:
+# «показывай, но занятым для других, кроме меня, Иры и Вали; нам — реальные
+# часы, которые заняты»). Свои — владелец, люди из списка кабинета и
+# администраторы его филиала. Всем остальным (гостям, клиентам, специалистам,
+# прочим администраторам) сервер отдаёт вместо настоящих броней «занято весь
+# день»: настоящее расписание кабинета не уходит с сервера вовсе.
+# «Весь день» — это рабочие часы, которые рисуют сетки сайта: 9:00–22:00
+# (src/pages/mobile/dayGridModel.ts и шахматки). Запись с началом в 00:00 сетки
+# не нарисовали бы вовсе — кабинет выглядел бы свободным (проверено на снимке
+# 01.12). Бронь вне этих часов чужому всё равно не поставить: её отклонит
+# room_access_reason.
+PINNED_BUSY_START = "09:00"
+PINNED_BUSY_MINUTES = 13 * 60
+
+
+def pinned_room_insider(session: Session, room: Resource, viewer: Optional[User]) -> bool:
+    """Видит ли человек настоящую занятость закреплённого кабинета."""
+    if viewer is None:
+        return False
+    if viewer.role == "owner":
+        return True
+    if str(viewer.id) in [str(x) for x in (getattr(room, "allowed_user_ids", None) or [])]:
+        return True
+    loc = session.get(Location, room.location_id)
+    return str(viewer.id) in [str(x) for x in (getattr(loc, "staff_ids", None) or [])] if loc else False
+
+
+def public_occupancy_for_viewer(session: Session, viewer: Optional[User], rows: list,
+                                first_day: datetime, last_day: datetime) -> list:
+    """Занятость для общих экранов (/bookings/public) в том виде, в каком её
+    можно отдать этому человеку: закреплённые кабинеты чужим — «занято весь день»."""
+    from uuid import NAMESPACE_URL, uuid5
+    from app.models.booking import BookingPublicRead
+    with session.no_autoflush:      # rows уже с подправленным «на лету» статусом — в базу его не шлём
+        hidden = [r for r in session.exec(select(Resource)).all()
+                  if (getattr(r, "allowed_user_ids", None) or []) and not pinned_room_insider(session, r, viewer)]
+    if not hidden:
+        return rows
+    hidden_ids = {r.id for r in hidden}
+    out = [b for b in rows if b.resource_id not in hidden_ids]
+    day = first_day.replace(hour=0, minute=0, second=0, microsecond=0)
+    last = last_day.replace(hour=0, minute=0, second=0, microsecond=0)
+    while day <= last:
+        for r in hidden:
+            out.append(BookingPublicRead(
+                id=uuid5(NAMESPACE_URL, f"unbox-pinned:{r.id}:{day:%Y-%m-%d}"),
+                resource_id=r.id, location_id=r.location_id, date=day,
+                start_time=PINNED_BUSY_START, duration=PINNED_BUSY_MINUTES,
+                status="confirmed", format="individual", is_re_rent_listed=False, created_at=day,
+            ))
+        day += timedelta(days=1)
+    return out
+
+
 # ── Правило 2: администраторы филиала ────────────────────────────────────────
 
 def _staff_names(session: Session, staff_ids: Iterable[str]) -> str:

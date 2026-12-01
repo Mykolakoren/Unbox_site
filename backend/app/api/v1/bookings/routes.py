@@ -1623,6 +1623,7 @@ def read_public_bookings(
     session: Session = Depends(deps.get_session),
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
+    viewer: Optional[User] = Depends(deps.get_optional_current_user),
 ) -> Any:
     """Retrieve confirmed bookings for availability display (Public).
     Returns BookingPublicRead — no user PII (email/uuid) exposed.
@@ -1671,7 +1672,10 @@ def read_public_bookings(
         logger.warning(
             "public bookings: достигнут потолок %s строк — дальние дни окна обрезаны", PUBLIC_BOOKINGS_CAP,
         )
-    return [enrich_booking_status(b) for b in bookings]
+    # 01.12.2026 (владелец): закреплённый кабинет чужим — «занято весь день»,
+    # своим — настоящая занятость. Решает сервер: чужим настоящие брони не уходят.
+    from app.services.staff_scope import public_occupancy_for_viewer
+    return public_occupancy_for_viewer(session, viewer, [enrich_booking_status(b) for b in bookings], s_date, e_date)
 
 
 # ─── External events from Google Calendar (Excel #15, #32, #38) ──────────────

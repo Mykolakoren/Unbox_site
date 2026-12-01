@@ -5,13 +5,17 @@
  * Адрес и ссылка на карту — в одном месте: полоса объявления на открытых
  * страницах, окно для вошедших, контакты в подвале главной.
  */
+import { locationMapUrl } from './mapLink';
+
 export const UNBOX_99_ADDRESS = 'Парнаваз Мепе, 99';
 
-/** Поиск по адресу в Google Картах — так же строятся кнопки «Маршрут» в бронях
- *  (pages/mobile/bookingView.ts). Точную метку центра подставим сюда, когда
- *  владелец пришлёт ссылку на карточку центра в картах. */
-export const UNBOX_99_MAP_URL =
-    `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent('Парнаваз Мепе 99, Батуми')}`;
+/** Точка центра на карте — по координатам (utils/mapLink.ts): поиск по тексту
+ *  адреса приводил не туда (владелец 01.12.2026). */
+export const UNBOX_99_MAP_URL = locationMapUrl({ id: 'unbox_99' }) as string;
+
+/** Схема «Как нас найти» от владельца (01.12.2026). Сами шаги словами — в
+ *  данных центра (utils/data.ts → LOCATIONS → entry). */
+export const UNBOX_99_SCHEME_IMG = '/img/unbox99-how-to-find.png';
 
 /** До какого дня (включительно) объявление о закрытии старых центров висит на сайте. */
 export const CENTER_NOTICE_UNTIL = '2026-12-31';

@@ -1,3 +1,4 @@
+import { locationMapUrl } from '../../utils/mapLink';
 import type { BookingHistoryItem } from '../../store/types';
 import { RESOURCES, LOCATIONS } from '../../utils/data';
 import { formatChargeAt } from '../../utils/chargeTime';
@@ -58,11 +59,10 @@ export function bookingPlace(b: BookingHistoryItem) {
     };
 }
 
-/** Ссылка на карту по адресу центра (кнопка «Маршрут»). */
-export function mapsUrl(location: { name: string; address: string } | undefined | null): string | null {
-    if (!location) return null;
-    const q = `${location.name}, ${location.address}, Батуми`;
-    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`;
+/** Ссылка на карту центра (кнопка «Маршрут»). Сама ссылка — в utils/mapLink.ts:
+ *  у UNBOX 99 это точка по координатам, а не поиск по тексту адреса. */
+export function mapsUrl(location: { id?: string; name: string; address: string; lat?: number | null; lng?: number | null } | undefined | null): string | null {
+    return locationMapUrl(location);
 }
 
 /**
