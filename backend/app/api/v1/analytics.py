@@ -56,6 +56,9 @@ def compute_owner_analytics(session: Session, start: datetime, end: datetime, da
     txs = session.exec(
         select(CashboxTransaction).where(CashboxTransaction.date >= start, CashboxTransaction.date < end)
     ).all()
+    # Разовый перенос остатков в кассу UNBOX 99 (03.12.2026) — не приход и не расход.
+    from app.services.one_cashbox import is_one_cashbox_transfer
+    txs = [t for t in txs if not is_one_cashbox_transfer(t)]
 
     rooms_by_center: dict[str, int] = {}
     room_names: dict[str, str] = {}

@@ -9,9 +9,20 @@ import { LOCATIONS, RESOURCES } from './data';
  * филиал по кабинету брони — одной функцией.
  */
 
-/** Филиалы кассы — только эти два (owner 2026-07-22). Neo School — локация
- *  для броней, но денег там не считают. */
-export const CASH_BRANCHES = ['Unbox Uni', 'Unbox One'] as const;
+/** Касса, в которую пишутся новые операции. С 01.12.2026 касса одна — UNBOX 99
+ *  (владелец 03.12: «1 делай»; остатки One и Uni перенесены в неё переводом).
+ *  Название совпадает с тем, под которым сервер считает списания за брони UNBOX 99. */
+export const CASH_BRANCHES = ['UNBOX 99'] as const;
+
+/** Касса по умолчанию в окнах новых операций и смен. */
+export const DEFAULT_CASH_BRANCH: string = CASH_BRANCHES[0];
+
+/** Все кассы, что есть в истории, — для фильтров журнала и отчётов: старые операции
+ *  подписаны «Unbox One» / «Unbox Uni» и должны находиться. */
+export const CASH_BRANCHES_HISTORY = ['UNBOX 99', 'Unbox One', 'Unbox Uni'] as const;
+
+/** Короткая подпись кассы для узких мест. */
+export const CASH_BRANCH_SHORT: Record<string, string> = { 'UNBOX 99': '99', 'Unbox One': 'One', 'Unbox Uni': 'Uni' };
 
 /** Название локации брони по кабинету: «Unbox One» / «Unbox Uni» / «Neo School». */
 export function branchOfBooking(b: { resourceId?: string | null }): string | undefined {
@@ -19,8 +30,11 @@ export function branchOfBooking(b: { resourceId?: string | null }): string | und
     return LOCATIONS.find(l => l.id === locId)?.name;
 }
 
-/** Филиал КАССЫ по брони: только Uni/One; иначе undefined — пусть админ выберет сам. */
+/** Филиал КАССЫ по брони. Касса одна — деньги по любой брони (и по старой,
+ *  в закрытом центре) принимает она. Если касс снова станет несколько — по
+ *  кабинету брони, а не нашли — undefined: пусть админ выберет сам. */
 export function cashBranchOfBooking(b: { resourceId?: string | null }): string | undefined {
+    if (CASH_BRANCHES.length === 1) return CASH_BRANCHES[0];
     const name = branchOfBooking(b);
     return name && (CASH_BRANCHES as readonly string[]).includes(name) ? name : undefined;
 }

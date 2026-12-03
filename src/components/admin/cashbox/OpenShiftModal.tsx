@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { cashboxApi } from '../../../api/cashbox';
 import { useCashboxStore } from '../../../store/cashboxStore';
 import { GH, GH_SANS, GH_MONO } from '../../../hooks/useDesignFlag';
+import { CASH_BRANCHES, DEFAULT_CASH_BRANCH } from '../../../utils/cashBranch';
 
 interface Props {
     isOpen: boolean;
@@ -14,7 +15,7 @@ interface Props {
     branch?: string;
 }
 
-const BRANCHES = ['Unbox Uni', 'Unbox One'];
+const BRANCHES: readonly string[] = CASH_BRANCHES;
 
 /**
  * "Открыть смену" — Excel #61, Иры. Audit-only event with a UX badge:
@@ -26,7 +27,7 @@ const BRANCHES = ['Unbox Uni', 'Unbox One'];
  */
 export function OpenShiftModal({ isOpen, onClose, onOpened, branch = '' }: Props) {
     const { balances } = useCashboxStore();
-    const [selectedBranch, setSelectedBranch] = useState(branch);
+    const [selectedBranch, setSelectedBranch] = useState(branch && BRANCHES.includes(branch) ? branch : (BRANCHES.length === 1 ? DEFAULT_CASH_BRANCH : ''));
     const [startingBalance, setStartingBalance] = useState('');
     const [notes, setNotes] = useState('');
     const [saving, setSaving] = useState(false);
@@ -35,7 +36,7 @@ export function OpenShiftModal({ isOpen, onClose, onOpened, branch = '' }: Props
 
     useEffect(() => {
         if (isOpen) {
-            setSelectedBranch(branch);
+            setSelectedBranch(branch && BRANCHES.includes(branch) ? branch : (BRANCHES.length === 1 ? DEFAULT_CASH_BRANCH : ''));
             setNotes('');
             setTouched(false);
         }
@@ -161,7 +162,7 @@ export function OpenShiftModal({ isOpen, onClose, onOpened, branch = '' }: Props
                     onChange={e => setSelectedBranch(e.target.value)}
                     style={{ ...inputStyle, marginBottom: 16 }}
                 >
-                    <option value="">Все филиалы</option>
+                    {BRANCHES.length > 1 && <option value="">Все филиалы</option>}
                     {BRANCHES.map(b => (
                         <option key={b} value={b}>{b}</option>
                     ))}

@@ -75,7 +75,9 @@ def _abs(rel: str) -> str:
 def test_topup_no_silent_branch_method_amount():
     t = _code(MA + "TopupSheet.tsx")
     assert "useState<Method | ''>('')" in t, "способ оплаты снова выбран заранее"
-    assert "includes(defaultBranch) ? defaultBranch : ''" in t, "филиал снова подставляется сам (Uni)"
+    # Касс несколько — филиал не подставляем; касса одна (UNBOX 99, с 01.12.2026) — она.
+    assert "includes(defaultBranch) ? defaultBranch\n            : CASH_BRANCHES.length === 1 ? CASH_BRANCHES[0] : ''," in t, \
+        "филиал снова подставляется сам (Uni)"
     assert "'Unbox Uni');" not in t and ": 20;" not in t, "вернулись «Unbox Uni» / «20 ₾» по умолчанию"
     assert ": debt > 0 ? debt : null;" in t, "сумма подставляется без долга"
     assert "disabled={value <= 0 || !!missing}" in t

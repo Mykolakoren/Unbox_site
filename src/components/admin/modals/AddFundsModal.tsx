@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 import { topupLooksLikeTypo, topupTypoQuestion } from '../../../utils/topupGuard';
 import { formatGel } from '../../../utils/format';
+import { CASH_BRANCHES, DEFAULT_CASH_BRANCH } from '../../../utils/cashBranch';
 
 interface AddFundsModalProps {
     isOpen: boolean;
@@ -31,12 +32,12 @@ const PAYMENT_METHODS = [
 
 // Филиалы кассы — только эти два (owner 2026-07-22). Neo School остаётся
 // локацией для броней, но денег там не считают: операций по нему ноль.
-const BRANCHES = ['Unbox Uni', 'Unbox One'];
+const BRANCHES: readonly string[] = CASH_BRANCHES;
 
 export function AddFundsModal({ isOpen, onClose, onConfirm, userName, defaultAmount, hint, defaultBranch, requireBranch = false }: AddFundsModalProps) {
     const [amount, setAmount] = useState('');
     const [method, setMethod] = useState<'cash' | 'tbc' | 'bog'>('cash');
-    const [branch, setBranch] = useState('');
+    const [branch, setBranch] = useState(BRANCHES.length === 1 ? DEFAULT_CASH_BRANCH : '');
     // Подсветка «выберите филиал» — после попытки записать без него.
     const [branchMissing, setBranchMissing] = useState(false);
     const branchRef = useRef<HTMLSelectElement>(null);

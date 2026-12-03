@@ -75,6 +75,20 @@ SIDE_PARTS = ("shift_recon", "balance_fix", "transfer")
 # Филиалы кассы (owner 2026-07-22). Остальные (Neo School, «без филиала»)
 # показываем, только если в этот день по ним что-то было.
 CASH_BRANCHES = ("Unbox One", "Unbox Uni")
+# С 01.12.2026 касса одна — UNBOX 99 (владелец 03.12: «1 делай»; остатки One и Uni
+# перенесены в неё переводом). Дни до 01.12 показываем как раньше — по One и Uni,
+# с 01.12 — UNBOX 99; кассы старых центров после 01.12 — только если по ним что-то было.
+ONE_CASHBOX_FROM = date(2026, 12, 1)
+ONE_CASHBOX = ("UNBOX 99",)
+
+
+def cash_branches_on(day: date) -> tuple:
+    """Филиалы кассы, чьи карточки есть в итогах этого дня всегда."""
+    return ONE_CASHBOX if day >= ONE_CASHBOX_FROM else CASH_BRANCHES
+
+
+# Смены ведутся по этим кассам (история старых центров тоже).
+SHIFT_BRANCHES = ONE_CASHBOX + CASH_BRANCHES
 
 # Возвраты за бронь — отдельной строкой. Всё остальное по брони (списание,
 # откат «горячей» брони, перенос, смена цены/формата, допы, продление, перевод
@@ -512,10 +526,11 @@ def compute_day_summary(
             blocks[name] = _new_block(name)
         return blocks[name]
 
+    day_branches = cash_branches_on(day)
     if branch:
         block(branch)
     else:
-        for b in CASH_BRANCHES:
+        for b in day_branches:
             block(b)
 
     # Касса: операции дня — ровно те, что в журнале за этот день.
@@ -580,7 +595,7 @@ def compute_day_summary(
         for k in ("charged", "refunded", "bookings"):
             total["charges"][k] += ch[k]
         # Смена — только у филиалов кассы (у Neo School и «без филиала» смен нет).
-        if blk["branch"] in CASH_BRANCHES:
+        if blk["branch"] in SHIFT_BRANCHES:
             blk["shift"] = _shift_info(session, blk["branch"], start, end)
     for side in ("income", "expense"):
         for k in ("cash", "card_tbc", "card_bog", "total"):
@@ -603,7 +618,7 @@ def compute_day_summary(
     ).one()
 
     # Порядок: филиалы кассы, затем прочие (Neo School), «без филиала» — в конце.
-    order = {b: i for i, b in enumerate(CASH_BRANCHES)}
+    order = {b: i for i, b in enumerate(day_branches + tuple(b for b in SHIFT_BRANCHES if b not in day_branches))}
     ordered = sorted(blocks.values(), key=lambda x: (x["branch"] is None, order.get(x["branch"], 99), x["branch"] or ""))
 
     return {
@@ -646,7 +661,7 @@ def telegram_day_lines(summary: dict) -> list[str]:
     for blk in summary["branches"]:
         inc = blk["income"]
         # Неосновные (Neo School, «без филиала») — только если по ним что-то пришло.
-        if blk["branch"] not in CASH_BRANCHES and not inc["count"]:
+        if blk["branch"] not in cash_branches_on(date.fromisoformat(summary["date"])) and not inc["count"]:
             continue
         name = escape(blk["branch"] or "Без филиала")
         lines.append(

@@ -11,6 +11,7 @@ from app.models.cashbox_transaction import CashboxTransaction
 from app.models.shift_report import ShiftReport, ShiftReportCreate, ShiftReportRead
 from app.models.shift_open_log import ShiftOpenLog, ShiftOpenLogCreate, ShiftOpenLogRead
 from app.api.v1.cashbox import require_cashbox, require_reports, cash_hidden_for
+from app.services.one_cashbox import is_one_cashbox_transfer
 
 logger = logging.getLogger(__name__)
 
@@ -503,6 +504,8 @@ def get_analytics(
     total_expense = 0.0
 
     for tx in txs:
+        if is_one_cashbox_transfer(tx):
+            continue  # разовый перенос остатков в UNBOX 99 — не приход и не расход
         day_key = tx.date.strftime("%Y-%m-%d") if isinstance(tx.date, datetime) else str(tx.date)
         if day_key not in daily:
             daily[day_key] = {"date": day_key, "income": 0.0, "expense": 0.0}

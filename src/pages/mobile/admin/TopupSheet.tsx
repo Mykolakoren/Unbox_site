@@ -69,9 +69,10 @@ export function TopupSheet({ user, onClose, onDone, defaultAmount, todayAmount, 
         : debt > 0 ? debt : null;
     const [amount, setAmount] = useState<string>(initial !== null ? String(initial) : '');
     const [method, setMethod] = useState<Method | ''>('');
-    // Только филиалы кассы (Uni/One). Филиал брони Neo School — не касса: пусть выберут.
+    // Только кассы (с 01.12.2026 одна — UNBOX 99, подставляется сама).
     const [branch, setBranch] = useState<string>(
-        defaultBranch && (CASH_BRANCHES as readonly string[]).includes(defaultBranch) ? defaultBranch : '',
+        defaultBranch && (CASH_BRANCHES as readonly string[]).includes(defaultBranch) ? defaultBranch
+            : CASH_BRANCHES.length === 1 ? CASH_BRANCHES[0] : '',
     );
     const [saving, setSaving] = useState(false);
     // Поле текстовое (цифровая клавиатура): «1 280,50», «20.5» — общий разбор.

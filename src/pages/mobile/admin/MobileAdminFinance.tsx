@@ -33,9 +33,11 @@ import { MobilePageHeader } from '../../../components/ui/PageHeader';
 import { SummaryCard } from '../../../components/ui/SummaryCard';
 import { ListGroup, ListRow, ListIcon } from '../../../components/ui/ListRow';
 import { PageTabs } from '../../../components/ui/PageTabs';
+import { CASH_BRANCHES, CASH_BRANCHES_HISTORY } from '../../../utils/cashBranch';
 
-const BRANCHES = ['all', 'Unbox Uni', 'Unbox One', 'Neo School'] as const;
-type Branch = typeof BRANCHES[number];
+// Фильтр — все кассы истории (старые операции подписаны One/Uni); смена — только действующая касса.
+const BRANCHES = ['all', ...CASH_BRANCHES_HISTORY, 'Neo School'] as const;
+type Branch = string;
 type Period = 'day' | 'week' | 'month';
 /** Раздел кассы на телефоне: операции, «Итоги дня», «Недельные скидки» (02.10). */
 type View = 'cash' | 'day' | 'rebates';
@@ -338,7 +340,9 @@ function MobileAdminFinanceScreen() {
                             size="sm"
                             icon={<Lock size={14} aria-hidden="true" />}
                             onClick={() => {
-                                if (branch === 'all') setPickShiftBranch(true);
+                                // Касса одна — закрываем её, даже если на экране «Все» или журнал старой One/Uni.
+                                if (CASH_BRANCHES.length === 1 && branch !== CASH_BRANCHES[0]) { setBranch(CASH_BRANCHES[0]); setCloseShiftOpen(true); }
+                                else if (branch === 'all') setPickShiftBranch(true);
                                 else setCloseShiftOpen(true);
                             }}
                             aria-label={branch === 'all' ? 'Закрыть смену' : `Закрыть смену · ${branch}`}
@@ -522,7 +526,7 @@ function MobileAdminFinanceScreen() {
                 description="У каждого филиала своя смена и своя касса."
             >
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    {BRANCHES.filter(b => b !== 'all').map(b => (
+                    {CASH_BRANCHES.map(b => (
                         <Button
                             key={b}
                             variant="secondary"
@@ -714,7 +718,14 @@ function AddTransactionSheet({
     const [method, setMethod] = useState(initial?.paymentMethod ?? 'cash');
     // Одно умолчание филиала (G9-12): выбранный фильтр кассы, иначе не
     // предвыбран — раньше подставлялся 'Unbox One' даже при «Все».
-    const [branch, setBranch] = useState<string>(initial?.branch || initialBranch || '');
+    // С 01.12.2026 новая операция — в действующую кассу (UNBOX 99), даже если на
+    // экране открыт журнал старой кассы; правка старой операции сохраняет её кассу.
+    const [branch, setBranch] = useState<string>(
+        initial?.branch
+        || (initialBranch && (CASH_BRANCHES as readonly string[]).includes(initialBranch) ? initialBranch : '')
+        || (CASH_BRANCHES.length === 1 ? CASH_BRANCHES[0] : ''),
+    );
+    const branchOptions: string[] = initial ? [...CASH_BRANCHES_HISTORY, 'Neo School'] : [...CASH_BRANCHES];
     const [categoryId, setCategoryId] = useState<string>(initial?.categoryId ?? '');
     const [description, setDescription] = useState(initial?.description ?? '');
     const [saving, setSaving] = useState(false);
@@ -919,11 +930,11 @@ function AddTransactionSheet({
                 <Field label="Филиал">
                     <Select value={branch} onChange={e => setBranch(e.target.value)}>
                         {!branch && <option value="">Выберите филиал</option>}
-                        {['Unbox One', 'Unbox Uni', 'Neo School'].map(b => (
+                        {branchOptions.map(b => (
                             <option key={b} value={b}>{b}</option>
                         ))}
                         {/* Старое значение кодом («unbox_uni») — показываем названием. */}
-                        {branch && !['Unbox One', 'Unbox Uni', 'Neo School'].includes(branch) && (
+                        {branch && !branchOptions.includes(branch) && (
                             <option value={branch}>{branchLabel(branch)}</option>
                         )}
                     </Select>

@@ -380,7 +380,9 @@ def test_desktop_accept_payment_branch():
     assert "aria-invalid={branchMissing || undefined}" in modal and "Выберите филиал" in modal, "поле филиала не подсвечено"
     assert "BRANCHES.includes(defaultBranch)" in modal, "подставляется филиал не из списка кассы (Neo School)"
     util = _code("src/utils/cashBranch.ts")
-    assert "export const CASH_BRANCHES = ['Unbox Uni', 'Unbox One'] as const;" in util
+    # С 01.12.2026 касса одна — UNBOX 99 (владелец 03.12); по любой брони — она.
+    assert "export const CASH_BRANCHES = ['UNBOX 99'] as const;" in util
+    assert "if (CASH_BRANCHES.length === 1) return CASH_BRANCHES[0];" in util
     assert "export function cashBranchOfBooking(" in util and "CASH_BRANCHES as readonly string[]).includes(name)" in util
     assert "from '../../../utils/cashBranch'" in _code(MADMIN + "adminPayment.ts"), "телефон и компьютер считают филиал по-разному"
 

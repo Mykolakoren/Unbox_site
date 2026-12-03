@@ -6,8 +6,9 @@ import { useCashboxStore } from '../../../store/cashboxStore';
 import { cashboxApi } from '../../../api/cashbox';
 import { STATUS } from '../../../design/tokens';
 import { formatGel } from '../../../utils/format';
+import { CASH_BRANCHES, DEFAULT_CASH_BRANCH } from '../../../utils/cashBranch';
 
-const BRANCHES = ['Unbox Uni', 'Unbox One'] as const;
+const BRANCHES: readonly string[] = CASH_BRANCHES;
 
 interface Props {
     isOpen: boolean;
@@ -45,7 +46,8 @@ export function EndShiftModal({ isOpen, onClose, branch, checklistSkipReason }: 
         setActualBalance('');
         setNotes('');
         setPreview(null);
-        setSelectedBranch(branch || '');
+        // Закрываем только действующую кассу (журнал старой One/Uni — не повод закрыть её смену).
+        setSelectedBranch(branch && BRANCHES.includes(branch) ? branch : (BRANCHES.length === 1 ? DEFAULT_CASH_BRANCH : ''));
     }, [isOpen, branch]);
 
     // Re-fetch preview + branch cash whenever the selected branch changes.

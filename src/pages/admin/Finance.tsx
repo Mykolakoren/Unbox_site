@@ -35,6 +35,7 @@ import { PageHeader } from '../../components/ui/PageHeader';
 import { Button } from '../../components/ui/Button';
 import { Segmented } from '../../components/ui/Chip';
 import { toastApiError } from '../../utils/errors';
+import { CASH_BRANCHES, CASH_BRANCHES_HISTORY, CASH_BRANCH_SHORT } from '../../utils/cashBranch';
 
 // «Итоги дня» и «Недельные скидки» (решение владельца 02.10): админы сверяют день
 // и скидки с сайтом, а не со своим Excel.
@@ -42,9 +43,10 @@ type Tab = 'transactions' | 'day' | 'rebates' | 'categories' | 'shifts';
 type PeriodMode = 'day' | 'week' | 'month' | 'custom';
 type TxType = 'all' | 'income' | 'expense';
 
-const BRANCHES = ['Unbox Uni', 'Unbox One'];
+// Фильтр — все кассы истории; корректировка остатка — только действующая касса.
+const BRANCHES: readonly string[] = CASH_BRANCHES_HISTORY;
 /** Короткие имена филиалов для подписей («Uni», «One»). */
-const BRANCH_SHORT: Record<string, string> = { 'Unbox Uni': 'Uni', 'Unbox One': 'One' };
+const BRANCH_SHORT: Record<string, string> = CASH_BRANCH_SHORT;
 
 // Сколько операций за период тянем за раз — это потолок бэкенда
 // (/cashbox/transactions, limit ≤ 1000). Было 200: за «Диапазон» или
@@ -551,7 +553,7 @@ function GridHouseAdminFinance(p: GHAFProps) {
                                             role="menuitem"
                                             className="hover:bg-ink-05"
                                             style={menuItemStyle}
-                                            onClick={() => { close(); p.setCorrBranch(p.selectedBranch); p.setShowCorrection(true); }}
+                                            onClick={() => { close(); p.setCorrBranch((CASH_BRANCHES as readonly string[]).includes(p.selectedBranch) ? p.selectedBranch : ''); p.setShowCorrection(true); }}
                                         >
                                             Корректировка остатка
                                             <span style={{ display: 'block', fontSize: 12, color: GH.ink60 }}>Установить фактический остаток на счёте</span>
@@ -827,7 +829,7 @@ function GridHouseAdminFinance(p: GHAFProps) {
                                 style={{ ...hairlineInput, fontFamily: GH_MONO, fontSize: 12, letterSpacing: '0.06em', textTransform: 'uppercase' }}
                             >
                                 <option value="">Общая касса (все филиалы)</option>
-                                {BRANCHES.map(b => <option key={b} value={b}>{b}</option>)}
+                                {CASH_BRANCHES.map(b => <option key={b} value={b}>{b}</option>)}
                             </select>
                         </div>
 

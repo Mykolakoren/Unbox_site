@@ -6,7 +6,7 @@ import { SUBSCRIPTION_PLANS } from '../../../utils/data';
 import clsx from 'clsx';
 import { formatGel } from '../../../utils/format';
 import { ruCountWord } from '../../../utils/plural';
-import { CASH_BRANCHES } from '../../../utils/cashBranch';
+import { CASH_BRANCHES, DEFAULT_CASH_BRANCH } from '../../../utils/cashBranch';
 
 interface AssignSubscriptionModalProps {
     isOpen: boolean;
@@ -26,7 +26,7 @@ export function AssignSubscriptionModal({ isOpen, onClose, onConfirm, currentSub
     const [selectedPlanIndex, setSelectedPlanIndex] = useState<number | null>(null);
     const [method, setMethod] = useState<'cash' | 'tbc' | 'bog' | 'balance'>('cash');
     const [busy, setBusy] = useState(false);
-    const [branch, setBranch] = useState('');
+    const [branch, setBranch] = useState<string>(CASH_BRANCHES.length === 1 ? DEFAULT_CASH_BRANCH : '');
     // Подсветка «выберите филиал» — после попытки продать без него.
     const [branchMissing, setBranchMissing] = useState(false);
     const branchRef = useRef<HTMLSelectElement>(null);

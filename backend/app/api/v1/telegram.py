@@ -508,7 +508,10 @@ def daily_summary_endpoint(
     income_by_method: dict = {}
     expense_by_method: dict = {}
     income_by_branch: dict = {}
+    from app.services.one_cashbox import is_one_cashbox_transfer
     for t in txs:
+        if is_one_cashbox_transfer(t):
+            continue  # разовый перенос остатков в UNBOX 99 — не приход и не расход
         amt = float(t.amount or 0)
         method = t.payment_method or "—"
         if t.type == "income":

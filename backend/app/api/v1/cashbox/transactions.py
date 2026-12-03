@@ -10,6 +10,7 @@ from app.models.cashbox_transaction import (
     CashboxTransaction, CashboxTransactionCreate, CashboxTransactionRead,
 )
 from app.api.v1.cashbox import require_cashbox, cash_hidden_for
+from app.services.one_cashbox import cash_branch_for_new, TRANSFER_ADMIN_ID
 from app.core.permissions import has_permission
 
 router = APIRouter()
@@ -248,6 +249,8 @@ def get_period_summary(
         stmt = stmt.where(CashboxTransaction.date <= dt_to)
     if branch:
         stmt = stmt.where(CashboxTransaction.branch == branch)
+    # Разовый перенос остатков в кассу UNBOX 99 — не приход и не расход.
+    stmt = stmt.where(CashboxTransaction.admin_id != TRANSFER_ADMIN_ID)
 
     income = expense = adj_income = adj_expense = 0.0
     count = adj_count = 0
@@ -564,7 +567,8 @@ def create_transaction(
         payment_method=payload.payment_method,
         category_id=payload.category_id,
         description=payload.description,
-        branch=payload.branch,
+        # С 01.12.2026 касса одна: операция в кассу закрытого центра → UNBOX 99.
+        branch=cash_branch_for_new(payload.branch, _normalise_tx_date(payload.date)),
         date=_normalise_tx_date(payload.date),
         admin_id=str(current_user.id),
         admin_name=current_user.name or "",

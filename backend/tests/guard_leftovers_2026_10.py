@@ -138,7 +138,13 @@ def test_cash_branch_of_last_booking_logic():
     # cashBranch.ts импортирует './data' без расширения — node так не умеет;
     # копируем оба файла во временную папку и дописываем «.ts».
     with tempfile.TemporaryDirectory() as tmp:
-        src = _read("src/utils/cashBranch.ts").replace("from './data';", "from './data.ts';")
+        real = _read("src/utils/cashBranch.ts").replace("from './data';", "from './data.ts';")
+        # С 01.12.2026 касса одна (UNBOX 99) — по любой брони она. Выбор «последней
+        # брони» проверяем на двух кассах, как было: он вернётся, если касс снова станет больше.
+        single = "export const CASH_BRANCHES = ['UNBOX 99'] as const;"
+        assert single in real, "касс снова несколько — обновите проверку ниже"
+        pathlib.Path(tmp, "cashSingle.ts").write_text(real, encoding="utf-8")
+        src = real.replace(single, "export const CASH_BRANCHES = ['Unbox Uni', 'Unbox One'] as const;")
         pathlib.Path(tmp, "cashBranch.ts").write_text(src, encoding="utf-8")
         shutil.copy(ROOT / "src/utils/data.ts", pathlib.Path(tmp, "data.ts"))
         res = _node_run("""
@@ -169,10 +175,22 @@ console.log(JSON.stringify({
   notCashBranch: neo ? (f([{ resourceId: neo, date: '2026-09-30', startTime: '10:00' }]) ?? null) : null,
 }));
 """, cwd=tmp)
+        one = _node_run("""
+const m = await import('./cashSingle.ts');
+const d = await import('./data.ts');
+const uni = d.RESOURCES.find(r => r.locationId === 'unbox_uni').id;
+console.log(JSON.stringify({
+  empty: m.cashBranchOfLastBooking([]) ?? null,
+  oldUni: m.cashBranchOfLastBooking([{ resourceId: uni, date: '2026-11-20', startTime: '10:00' }]) ?? null,
+  booking: m.cashBranchOfBooking({ resourceId: uni }) ?? null,
+}));
+""", cwd=tmp)
     assert res == {
         "empty": None, "latest": "Unbox One", "sameDayLaterTime": "Unbox One",
         "skipsCancelled": "Unbox Uni", "dateObject": "Unbox One", "notCashBranch": None,
     }, res
+    assert one == {"empty": None, "oldUni": "UNBOX 99", "booking": "UNBOX 99"}, \
+        f"касса одна — деньги по старой брони в Uni должны идти в UNBOX 99: {one}"
 
 
 # ── 4. Psy-CRM на телефоне: счёт названием ───────────────────────────────

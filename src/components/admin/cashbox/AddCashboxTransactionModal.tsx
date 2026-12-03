@@ -14,6 +14,7 @@ import { createIncomeWithDuplicateGuard, isDuplicateDeclined } from '../../../ut
 import { paymentErrorText, toastApiError } from '../../../utils/errors';
 import { useUserStore } from '../../../store/userStore';
 import { canUndoCashTx, claimCashUndo, releaseCashUndo } from './cashMoney';
+import { CASH_BRANCHES, DEFAULT_CASH_BRANCH } from '../../../utils/cashBranch';
 
 /** Статьи прихода не про баланс клиента (зеркало: cashbox/transactions.py, 03.11). */
 const NOT_TO_BALANCE_CATEGORIES = ['cat-catalog', 'cat-other'];
@@ -54,8 +55,7 @@ const PAYMENT_METHODS = [
 // по нему нет, а лишний пункт провоцировал промах. Значение — то, что
 // уходит в базу; label — то, что видит админ.
 const BRANCHES = [
-    { id: 'Unbox Uni', label: 'Uni' },
-    { id: 'Unbox One', label: 'One' },
+    ...CASH_BRANCHES.map(id => ({ id: id as string, label: id as string })),
 ];
 
 function flattenCategories(cats: ExpenseCategory[], txType?: 'income' | 'expense' | 'transfer'): { id: string; name: string; depth: number; icon?: string }[] {
@@ -121,7 +121,7 @@ export function AddCashboxTransactionModal({ isOpen, onClose, onUndone, defaultB
         setCategoryId('');
         setSelectedPlan('');
         setDescription('');
-        setBranch(defaultBranch && BRANCHES.some(b => b.id === defaultBranch) ? defaultBranch : '');
+        setBranch(defaultBranch && BRANCHES.some(b => b.id === defaultBranch) ? defaultBranch : (BRANCHES.length === 1 ? DEFAULT_CASH_BRANCH : ''));
         setTransferTo('card_tbc');
         setClientId('');
         setClientSearch('');

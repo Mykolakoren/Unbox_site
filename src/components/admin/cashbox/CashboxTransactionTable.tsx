@@ -10,8 +10,9 @@ import { formatDayMonth, formatGel, formatTime } from '../../../utils/format';
 import { SkeletonList } from '../../ui/Skeleton';
 import { EmptyState } from '../../ui/EmptyState';
 import { useConfirmDialog } from '../../ui/ConfirmDialogProvider';
+import { CASH_BRANCHES_HISTORY } from '../../../utils/cashBranch';
 
-const BRANCHES = ['Unbox Uni', 'Unbox One'];
+const BRANCHES: readonly string[] = CASH_BRANCHES_HISTORY;
 
 const getMethodIcon = (m: string) => {
     switch (m) {
