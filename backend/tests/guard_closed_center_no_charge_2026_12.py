@@ -242,6 +242,37 @@ def test_e_settle_itself_respects_the_pause():
         f"списание «по расписанию» обошло паузу закрытого центра: {ok}, {why}, баланс {user.balance}"
 
 
+def test_f_charge_message_only_near_credit_limit():
+    """Владелец 03.12.2026: «про списание тоже убираем». Обычное списание клиенту
+    не пишется (оно приходило перед каждой бронью); предупреждение о кредитном
+    лимите — пишется: по нему клиенту нужно пополнить баланс."""
+    from app.api.v1 import billing
+    from app.services.telegram import telegram_service
+    sent = []
+    orig = telegram_service.__dict__.get("_send_message")
+    telegram_service._send_message = lambda **kw: sent.append(kw) or True
+    try:
+        with H.frozen_time(at=NOW_UTC):
+            s = _world()
+            calm = H._user(s, balance=500.0, name="Спокойный")
+            calm.telegram_id = "801"
+            near = H._user(s, balance=-70.0, name="У лимита")
+            near.telegram_id, near.credit_limit = "802", 100.0
+            s.add(calm); s.add(near); s.commit()
+            _booking(s, calm, room="n99_2", day=datetime(2026, 12, 1))
+            _booking(s, near, room="n99_2", day=datetime(2026, 12, 1), start="17:00")
+            billing._sweep_due_bookings(s)
+    finally:
+        if orig is None:
+            telegram_service.__dict__.pop("_send_message", None)
+        else:
+            telegram_service._send_message = orig
+    to = [str(m.get("chat_id")) for m in sent]
+    assert "801" not in to, "обычное «Списание за бронь» снова уходит клиенту перед каждой бронью"
+    near_msgs = [m for m in sent if str(m.get("chat_id")) == "802"]
+    assert near_msgs and "кредитн" in near_msgs[0]["text"], f"предупреждение о кредитном лимите не ушло: {sent}"
+
+
 def test_source_pause_lives_in_due_selection():
     src = open(os.path.join(ROOT, "services", "billing_defer.py"), encoding="utf-8").read()
     fn = src[src.index("def find_due_pending("):src.index("CREDIT_TOPUP_WARNING_RATIO")]

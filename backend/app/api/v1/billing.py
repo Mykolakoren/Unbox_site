@@ -155,13 +155,16 @@ def _sweep_due_bookings(session: Session) -> dict[str, Any]:
             if ok:
                 session.commit()
                 settled += 1
-                # Best-effort TG ping to user about the charge — never block on it.
-                # Includes cabinet/location/client so the user can recognise WHICH
-                # booking is being settled (multiple pending series at once was
-                # the original confusion: "what was that 27₾ for?").
+                # Сообщение клиенту о списании — ТОЛЬКО когда долг подошёл к
+                # кредитному лимиту или превысил его (владелец 03.12.2026: «про
+                # списание тоже убираем»; обычное «💸 списали N ₾» приходило перед
+                # каждой бронью и действия не требовало — списание видно в истории
+                # баланса на сайте). Предупреждение о лимите оставлено: по нему
+                # клиенту нужно пополнить баланс. Детали брони — чтобы было ясно,
+                # за что списание.
                 try:
                     user = session.get(User, b.user_uuid) if b.user_uuid else None
-                    if user and user.telegram_id:
+                    if user and user.telegram_id and reason in ("ok_topup_warn", "ok_over_limit"):
                         start = booking_start_dt_tbilisi(b)
                         when = start.strftime("%d.%m %H:%M") if start else "—"
                         amount = float(b.charge_amount or 0)
