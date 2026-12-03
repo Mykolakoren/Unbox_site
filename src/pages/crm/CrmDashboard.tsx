@@ -671,7 +671,7 @@ function GridHouseDashboard({ dashboard, currentMonth, setCurrentMonth, isThisMo
                             {
                                 done: false,
                                 title: 'Забронируйте кабинет',
-                                hint: 'Unbox One · Uni · Neo — по часам.',
+                                hint: 'UNBOX 99 — по часам.',
                                 action: <Link to="/crm/bookings" style={moreLinkStyle}>Бронирования</Link>,
                             },
                         ].map(step => (

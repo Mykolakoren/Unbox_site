@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { generateGoogleCalendarUrl, downloadIcsFile } from '../../utils/calendar';
 import { useState, useMemo, useEffect, useRef } from 'react';
-import { EXTRAS, RESOURCES, availableExtrasForResource } from '../../utils/data';
+import { EXTRAS, LOCATIONS, RESOURCES, availableExtrasForResource } from '../../utils/data';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { groupSlotsIntoBookings } from '../../utils/cartHelpers';
@@ -426,7 +426,7 @@ export function ConfirmationStep() {
                     const wasFrozen = !state.bookingForUser && isFrozenSub(useUserStore.getState().currentUser);
                     const result = await bookingsApi.createRecurringBooking({
                         resourceId: item.resourceId,
-                        locationId: state.locationId || resource?.locationId || 'unbox_one',
+                        locationId: state.locationId || resource?.locationId || 'unbox_99',
                         startTime: item.startTime,
                         duration: item.duration,
                         format: state.format || 'individual',
@@ -627,7 +627,7 @@ export function ConfirmationStep() {
                 const bookingData = {
                     id: Math.random().toString(36).substr(2, 9),
                     step: 4,
-                    locationId: state.locationId || 'unbox_one', // Fallback
+                    locationId: state.locationId || 'unbox_99', // Fallback
                     resourceId: item.resourceId,
                     format: state.format,
                     date: format(state.date, 'yyyy-MM-dd'),
@@ -811,11 +811,9 @@ export function ConfirmationStep() {
         const end = new Date(start.getTime() + duration * 60000);
 
         const resource = RESOURCES.find(r => r.id === (item?.resourceId || state.resourceId));
-        const loc = resource?.locationId === 'unbox_99' ? 'UNBOX 99, ул. Парнаваз Мепе 99, Батуми'
-            : resource?.locationId === 'unbox_one' ? 'Unbox One, ул. Палиашвили 4, Батуми'
-            : resource?.locationId === 'unbox_uni' ? 'Unbox Uni, ул. Тбел Абусеридзе 38, Батуми'
-            : resource?.locationId === 'neo_school' ? 'Neo School, ул. Сулаберидзе 80, Батуми'
-            : 'Unbox, Батуми';
+        // Адрес — из данных центра (один источник), а не из списка старых адресов.
+        const center = LOCATIONS.find(l => l.id === resource?.locationId);
+        const loc = center ? `${center.name}, ${center.address}, Батуми` : 'Unbox, Батуми';
         return {
             title: `Unbox: ${resource?.name || 'Кабинет'}`,
             description: `${currentUser?.name || ''}\n${resource?.name || ''}, ${duration} мин`,

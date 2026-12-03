@@ -432,7 +432,7 @@ function CreateMaintenanceSheet({ onClose, onCreated }: { onClose: () => void; o
         try {
             await maintenanceApi.create({
                 resourceId,
-                locationId: resource?.locationId || 'unbox_one',
+                locationId: resource?.locationId || 'unbox_99',
                 dateFrom: date,
                 dateTo: dateTo || null,
                 startTime,

@@ -164,7 +164,7 @@ export function OwnerAnalytics() {
                     </Section>
 
                     {/* По центрам */}
-                    <Section title="По центрам / филиалам">
+                    <Section title="По центрам">
                         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(240px,1fr))', gap: 12 }}>
                             {data.byCenter.map(c => (
                                 <div key={c.locationId} style={card}>

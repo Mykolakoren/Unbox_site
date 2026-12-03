@@ -1033,7 +1033,7 @@ function CabinetCell({
                 </div>
             )}
             <div style={{ ...MONO_LABEL_INK, borderTop: HAIRLINE, paddingTop: 16 }}>
-                → Подробнее о филиале
+                → Подробнее о центре
             </div>
         </Link>
     );

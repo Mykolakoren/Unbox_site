@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { Video, MapPin, Tent, ArrowRight } from 'lucide-react';
+import { Video, MapPin, ArrowRight } from 'lucide-react';
 import { GH, GH_SANS, GH_MONO } from '../../hooks/useDesignFlag';
 import { getBadge } from '../../utils/specialistBadges';
 import { formatGel } from '../../utils/format';
@@ -66,7 +66,8 @@ function GHCard({ specialist, compact, hasOnline, hasOffline, hasOfflineRoom, ha
     const tags = specializationLabels(specialist.specializations);
     const maxTags = compact ? 2 : 3;
     const price = specialist.basePriceGel > 0 ? specialist.basePriceGel : null;
-    const offlineLabel = hasOfflineRoom && hasOfflineCapsule ? 'Кабинет, капсула' : hasOfflineRoom ? 'Кабинет' : 'Капсула';
+    // Капсул с 01.12.2026 нет — старую метку «капсула» показываем просто как «очно».
+    const offlineLabel = 'Очно';
     const formatText = [hasOnline && 'Онлайн', hasOffline && offlineLabel].filter(Boolean).join(' · ');
     const initials = `${specialist.firstName?.[0] ?? ''}${specialist.lastName?.[0] ?? ''}`.toUpperCase();
 
@@ -119,8 +120,8 @@ function GHCard({ specialist, compact, hasOnline, hasOffline, hasOfflineRoom, ha
                                     padding: '5px 8px', background: GH.ink, color: GH.paper,
                                     display: 'flex', alignItems: 'center', gap: 4,
                                 }}>
-                                    {hasOfflineRoom ? <MapPin size={12} aria-hidden="true" /> : <Tent size={12} aria-hidden="true" />}
-                                    {hasOfflineRoom && hasOfflineCapsule ? 'Каб + Капс' : hasOfflineRoom ? 'Кабинет' : 'Капсула'}
+                                    <MapPin size={12} aria-hidden="true" />
+                                    Очно
                                 </span>
                             )}
                         </div>

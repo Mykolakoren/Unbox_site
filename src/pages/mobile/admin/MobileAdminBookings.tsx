@@ -24,6 +24,7 @@ import { matchesPerson } from './searchMatch';
 import { MobilePageHeader } from '../../../components/ui/PageHeader';
 import { ListGroup } from '../../../components/ui/ListRow';
 import { AdminBookingRow } from './AdminBookingRow';
+import { activeLocations, hasSeveralCenters } from '../../../utils/activeCenters';
 
 /** «Unbox Uni» → «Uni»: в строке брони филиал коротко (на 360 px подпись не разваливается). */
 const shortBranch = (name: string) => name.replace(/^Unbox\s+/i, '');
@@ -44,7 +45,8 @@ function plural(n: number, one: string, few: string, many: string): string {
  * row is tappable → opens an action sheet with cancel / approve. The
  * full chessboard remains available via the desktop escape in /m/me.
  */
-type LocFilter = 'all' | 'unbox_99' | 'unbox_one' | 'unbox_uni';
+// 'all' или id работающего центра (закрытые One/Uni в фильтре не показываем, 03.12.2026).
+type LocFilter = string;
 
 export function MobileAdminBookings() {
     // 2026-06-02 owner: fetchBookings() мержит /bookings/me + /bookings/public,
@@ -234,7 +236,7 @@ export function MobileAdminBookings() {
                         >
                             <SlidersHorizontal size={16} aria-hidden="true" style={{ color: 'var(--color-ink-60)', flexShrink: 0 }} />
                             <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                {dayChipLabel(dayKey, todayKey)} · {LOC_LABEL[loc]}{showPast ? ' · с прошедшими' : ''}
+                                {dayChipLabel(dayKey, todayKey)}{loc !== 'all' ? ` · ${locLabel(loc)}` : ''}{showPast ? ' · с прошедшими' : ''}
                             </span>
                             <span aria-hidden="true" style={{ color: 'var(--color-ink-60)' }}>▾</span>
                         </button>
@@ -365,15 +367,17 @@ export function MobileAdminBookings() {
                             }}
                         />
                     </div>
+                    {hasSeveralCenters() && (
                     <div>
                         <GroupLabel>Филиал</GroupLabel>
                         <Segmented<LocFilter>
                             aria-label="Филиал"
-                            options={(['all', 'unbox_99', 'unbox_one', 'unbox_uni'] as LocFilter[]).map(id => ({ value: id, label: LOC_LABEL[id] }))}
+                            options={['all', ...activeLocations().map(l => l.id)].map(id => ({ value: id, label: locLabel(id) }))}
                             value={loc}
                             onChange={setLoc}
                         />
                     </div>
+                    )}
                     <label
                         style={{
                             display: 'flex', alignItems: 'center', gap: 10,
@@ -451,7 +455,7 @@ function GroupLabel({ children }: { children: React.ReactNode }) {
 }
 
 /** Филиал по-человечески — без кодов unbox_one / unbox_uni. */
-const LOC_LABEL: Record<LocFilter, string> = { all: 'Все', unbox_99: '99', unbox_one: 'One', unbox_uni: 'Uni' };
+const locLabel = (id: LocFilter): string => id === 'all' ? 'Все' : (activeLocations().find(l => l.id === id)?.name ?? id);
 
 /** «Сегодня» / «Завтра» / «Вчера» / «12 ноября». */
 function dayChipLabel(key: string, todayKey: string): string {

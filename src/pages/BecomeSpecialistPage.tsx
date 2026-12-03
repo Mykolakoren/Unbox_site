@@ -59,7 +59,6 @@ const FORMATS: Array<{ id: string; label: string }> = [
     { id: 'ONLINE', label: 'Онлайн' },
     // С 01.12.2026 центр один — UNBOX 99 (Палиашвили и Абусеридзе закрыты).
     { id: 'OFFLINE_UNBOX_99', label: 'Очно — UNBOX 99, Парнаваз Мепе 99' },
-    { id: 'OFFLINE_NEO', label: 'Очно — Neo School' },
 ];
 
 const EMPTY_FORM: SpecialistApplicationPayload = {

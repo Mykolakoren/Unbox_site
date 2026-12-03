@@ -49,6 +49,7 @@ import { TIME_SLOTS, timeToMin } from '../../utils/bookingHelpers';
 import { createSessionResolvingCalendar, type SeriesCalendarChoice } from '../../utils/crmCalendarConflict';
 import { IS_DARK } from '../../design/tokens';
 import { isResourceOpenOn } from '../../utils/locationDates';
+import { activeLocations, hasSeveralCenters } from '../../utils/activeCenters';
 
 const _minToTime = (m: number) =>
     `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
@@ -111,7 +112,7 @@ function CrmQuickBookModal({
             if (recurringPattern) {
                 const result = await bookingsApi.createRecurringBooking({
                     resourceId: slot.resId,
-                    locationId: resource?.locationId || 'unbox_one',
+                    locationId: resource?.locationId || 'unbox_99',
                     startTime: slot.time,
                     duration,
                     format: resource?.formats?.[0] || 'individual',
@@ -1659,7 +1660,7 @@ export function CrmChessboardView({ initialDate }: { initialDate?: Date } = {}) 
                 )}
                 <PickList label="Снять кабинет на это время">
                     {ghostFreeRooms.length === 0
-                        ? <div style={PICK_EMPTY}>Свободных кабинетов на это время нет{filterLocation !== 'all' ? ' в выбранном филиале' : ''}</div>
+                        ? <div style={PICK_EMPTY}>Свободных кабинетов на это время нет{filterLocation !== 'all' ? ' в выбранном центре' : ''}</div>
                         : ghostFreeRooms.map(r => (
                             <PickRow key={r.id} onClick={() => bookCabinetForGhost(r.id)} meta={LOCATIONS.find(l => l.id === r.locationId)?.name}>
                                 {r.name}
@@ -1885,7 +1886,7 @@ export function CrmChessboardView({ initialDate }: { initialDate?: Date } = {}) 
                     date={waitlistTarget?.date ?? new Date()}
                     startTime={waitlistTarget?.startTime ?? ''}
                     endTime={waitlistTarget?.endTime ?? ''}
-                    extraNote="Уведомим, как только в этом филиале освободится любой кабинет в это же время."
+                    extraNote="Уведомим, как только в этом центре освободится любой кабинет в это же время."
                 />
             </div>
         );
@@ -1908,7 +1909,8 @@ export function CrmChessboardView({ initialDate }: { initialDate?: Date } = {}) 
                     {weekNav}
                 </div>
                 <div className="ui-chip-row ml-auto" role="group" aria-label="Филиал">
-                    {[{ id: 'all', name: 'Все филиалы' }, ...LOCATIONS].map(loc => (
+                    {/* Только работающие центры; если центр один — фильтра нет (03.12.2026). */}
+                    {hasSeveralCenters() && [{ id: 'all', name: 'Все филиалы' }, ...activeLocations()].map(loc => (
                         <Chip key={loc.id} selected={filterLocation === loc.id} onClick={() => setFilterLocation(loc.id)}>
                             {loc.name}
                         </Chip>
@@ -2366,7 +2368,7 @@ export function CrmChessboardView({ initialDate }: { initialDate?: Date } = {}) 
                 date={waitlistTarget?.date ?? new Date()}
                 startTime={waitlistTarget?.startTime ?? ''}
                 endTime={waitlistTarget?.endTime ?? ''}
-                extraNote="Уведомим, как только в этом филиале освободится любой кабинет в это же время."
+                extraNote="Уведомим, как только в этом центре освободится любой кабинет в это же время."
             />
         </div>
     );

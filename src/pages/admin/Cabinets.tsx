@@ -17,6 +17,7 @@ import { formatGel } from '../../utils/format';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { toastApiError } from '../../utils/errors';
+import { isLocationStillRunning } from '../../utils/locationDates';
 
 /* ── Grid House module-scope constants (prefix: ghc) ── */
 const ghcHairline = `1px solid ${GH.ink10}`;
@@ -44,9 +45,15 @@ export function AdminCabinets() {
         fetchLocations();
     }, [fetchResources, fetchLocations]);
 
+    // Только работающие центры (владелец 03.12.2026: «убрать все артефакты прошлой
+    // структуры»). Закрытые One/Uni и залы Neo School остаются в базе ради истории
+    // броней, но в управлении кабинетами больше не показываются.
+    const openLocations = locations.filter(l => l.id !== 'neo_school' && isLocationStillRunning(l.id));
+    const openIds = new Set(openLocations.map(l => l.id));
+    const openResources = resources.filter(r => !!r.locationId && openIds.has(r.locationId));
     const filteredResources = filterLocation === 'all'
-        ? resources
-        : resources.filter(r => r.locationId === filterLocation);
+        ? openResources
+        : openResources.filter(r => r.locationId === filterLocation);
 
     const handleEdit = (resource: Resource) => {
         setEditingResource(resource);
@@ -135,7 +142,7 @@ export function AdminCabinets() {
             editingResource={editingResource}
             isModalOpen={isModalOpen}
             setIsModalOpen={setIsModalOpen}
-            locations={locations}
+            locations={openLocations}
             onToggleResource={handleToggleResource}
             onToggleLocation={handleToggleLocation}
             toggleBusyId={toggleBusyId}
@@ -181,7 +188,7 @@ function GridHouseCabinets({
     const hiddenCount = filteredResources.filter(r => r.isActive === false).length;
     // Вкладки — из живого списка локаций (G8-16): раньше статичный LOCATIONS
     // давал пустую вкладку «Neo School», которой нет среди локаций выше.
-    const tabs = [{ id: 'all', name: 'Все филиалы' }, ...locations.map(l => ({ id: l.id, name: l.name }))];
+    const tabs = locations.length > 1 ? [{ id: 'all', name: 'Все филиалы' }, ...locations.map(l => ({ id: l.id, name: l.name }))] : [];
     const [narrow, setNarrow] = useState(() => typeof window !== 'undefined' && window.innerWidth < 768);
     useEffect(() => {
         const h = () => setNarrow(window.innerWidth < 768);
@@ -278,8 +285,8 @@ function GridHouseCabinets({
                 </div>
             </div>
 
-            {/* ── Location filter tabs ── */}
-            <div role="group" aria-label="Филиал" style={{
+            {/* ── Location filter tabs (только если работающих центров больше одного) ── */}
+            {tabs.length > 0 && <div role="group" aria-label="Филиал" style={{
                 borderTop: `2px solid ${GH.ink}`,
                 borderBottom: ghcHairline,
                 display: 'flex',
@@ -317,12 +324,12 @@ function GridHouseCabinets({
                         </button>
                     );
                 })}
-            </div>
+            </div>}
 
             {/* ── Grid / Empty state ── */}
             {filteredResources.length === 0 ? (
                 <div style={{ border: ghcHairline, background: GH.card }}>
-                    <EmptyState compact title="В этом филиале кабинетов нет" hint="Выберите другой филиал или «Все филиалы»." />
+                    <EmptyState compact title="В этом центре кабинетов нет" hint="Выберите другой центр или «Все филиалы»." />
                 </div>
             ) : (
                 <div

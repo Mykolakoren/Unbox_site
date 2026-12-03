@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { CalendarOff, Plus, Save, Trash2, CalendarClock } from 'lucide-react';
 import type { DayRange, DaySchedule, GridHouseCrmScheduleProps, OverrideEntry } from '../../crm/CrmSchedule';
 import { LOCATIONS } from '../../../utils/data';
+import { activeLocations, closedCenterLabel } from '../../../utils/activeCenters';
 import { formatDateLabel, formatDayMonth } from '../../../utils/format';
 import { Button } from '../../../components/ui/Button';
 import { Switch } from '../../../components/ui/Switch';
@@ -32,7 +33,7 @@ import { Z } from '../../../design/tokens';
 const DOW_LABELS = ['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота', 'Воскресенье'];
 const LOCATION_OPTIONS = [
     { value: '__online__', label: 'Онлайн' },
-    ...LOCATIONS.filter(l => l.id !== 'neo_school').map(l => ({ value: l.id, label: l.name })),
+    ...activeLocations().map(l => ({ value: l.id, label: l.name })),
 ];
 const locationName = (id: string | null | undefined) =>
     !id || id === '__online__' ? 'Онлайн' : LOCATION_OPTIONS.find(o => o.value === id)?.label ?? LOCATIONS.find(l => l.id === id)?.name ?? id;
@@ -286,6 +287,7 @@ function DayEditor({ day, label, onToggle, onUpdateRange, onAddRange, onRemoveRa
                             <Field label="Где">
                                 <Select value={r.location_id} onChange={e => onUpdateRange(ri, { location_id: e.target.value })}>
                                     {LOCATION_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                                    {closedCenterLabel(r.location_id) && <option value={r.location_id}>{closedCenterLabel(r.location_id)}</option>}
                                 </Select>
                             </Field>
                             {multiple && (
@@ -338,6 +340,7 @@ function OverrideEditor({ override, onUpdate, onRemove }: {
                     <Field label="Где">
                         <Select value={override.location_id} onChange={e => onUpdate({ location_id: e.target.value })}>
                             {LOCATION_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                            {closedCenterLabel(override.location_id) && <option value={override.location_id}>{closedCenterLabel(override.location_id)}</option>}
                         </Select>
                     </Field>
                 </>

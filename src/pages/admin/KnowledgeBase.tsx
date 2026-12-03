@@ -50,7 +50,7 @@ function GridHouseKnowledgeBase({ expandedIds, setExpandedIds }: GHKBProps) {
 
     const MorningChecklist = () => {
         const items = [
-            ['01', 'Открытие', 'Открытие филиала или контроль открытия к первой брони. Снятие с сигнализации.'],
+            ['01', 'Открытие', 'Открытие центра или контроль открытия к первой брони. Снятие с сигнализации.'],
             ['02', 'Кухня · старт', 'Включение электротермоса, пополнение водой, заварка свежего имбиря.'],
         ];
         const roomChecks = [
@@ -455,7 +455,7 @@ function GridHouseKnowledgeBase({ expandedIds, setExpandedIds }: GHKBProps) {
     );
 
     const sections: GHSection[] = [
-        { id: 'morning', title: 'Утренний чек-лист', subtitle: 'Открытие, подготовка филиала, чистота', body: <MorningChecklist /> },
+        { id: 'morning', title: 'Утренний чек-лист', subtitle: 'Открытие, подготовка центра, чистота', body: <MorningChecklist /> },
         { id: 'day', title: 'В течение дня', subtitle: 'Поддержание порядка и координация гостей', body: <DayChecklist /> },
         { id: 'evening', title: 'Вечерний чек-лист', subtitle: 'Выключение, уборка, отчёт по кассе', body: <EveningChecklist /> },
         { id: 'rules', title: 'Правила пространства', subtitle: 'Бронирование, отмены, горящие окна', body: <Rules /> },

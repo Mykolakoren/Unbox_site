@@ -33,6 +33,7 @@ import { Field, Input } from '../ui/Field';
 import { Skeleton } from '../ui/Skeleton';
 import { Chip } from '../ui/Chip';
 import { isLocationOpenOn } from '../../utils/locationDates';
+import { activeLocations } from '../../utils/activeCenters';
 
 interface Props {
     specialistId: string;
@@ -71,10 +72,7 @@ const SKIN_CAPS: React.CSSProperties = {
 
 // Центр в формате анкеты → id локации (как в профиле специалиста).
 const CENTER_TAGS: Record<string, string> = {
-    OFFLINE_UNBOX_ONE: 'unbox_one',
-    OFFLINE_UNBOX_UNI: 'unbox_uni',
     OFFLINE_UNBOX_99: 'unbox_99',
-    OFFLINE_NEO_SCHOOL: 'neo_school',
 };
 
 type LocFilter = 'all' | 'online' | string;
@@ -181,7 +179,7 @@ export function SpecialistBookingChessboardGrid({ specialistId, specialistName, 
         setLoadFailed(false);
         if (useMock) {
             const fake: AvailableSlot[] = [];
-            const locationsByDay: (string | null)[] = ['unbox_one', 'unbox_uni', null, 'unbox_one', 'unbox_uni'];
+            const locationsByDay: (string | null)[] = ['unbox_99', 'unbox_99', null, 'unbox_99', null];
             const bookedMock = new Set(['0|11:00', '0|14:00', '1|10:00', '1|15:00', '2|12:00', '2|16:00', '3|13:00', '4|10:00', '4|17:00']);
             for (let i = 0; i < 7; i++) {
                 const d = addDays(new Date(dateFrom + 'T00:00'), i);
@@ -233,7 +231,8 @@ export function SpecialistBookingChessboardGrid({ specialistId, specialistName, 
         const centers = new Set<string>();
         formats.forEach(f => { const id = CENTER_TAGS[f.toUpperCase()]; if (id) centers.add(id); });
         allSlots.forEach(s => { if (s.locationId) centers.add(s.locationId); });
-        LOCATIONS.forEach(loc => { if (centers.has(loc.id)) opts.push({ key: loc.id, label: loc.name }); });
+        // Только работающие центры: окна в закрытых One/Uni сервер больше не отдаёт.
+        activeLocations().forEach(loc => { if (centers.has(loc.id)) opts.push({ key: loc.id, label: loc.name }); });
         return opts;
     }, [formats, allSlots]);
 
@@ -805,7 +804,7 @@ export function SpecialistBookingChessboardGrid({ specialistId, specialistName, 
                             <span>Выбрано</span>
                         </div>
                         <div style={{ marginLeft: 'auto', color: GH.ink60 }}>
-                            O · Онлайн&nbsp;&nbsp;&nbsp;1 · Unbox One&nbsp;&nbsp;&nbsp;U · Unbox Uni
+                            {['O · Онлайн', ...activeLocations().map(l => `${getLocationMark(l.id)} · ${l.name}`)].join('\u00a0\u00a0\u00a0')}
                         </div>
                     </div>
                 )}

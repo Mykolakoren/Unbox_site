@@ -1,5 +1,6 @@
 import { MapPin } from 'lucide-react';
-import { LOCATIONS, RESOURCES } from '../../utils/data';
+import { RESOURCES } from '../../utils/data';
+import { activeLocations } from '../../utils/activeCenters';
 import { COLOR, RADIUS, TEXT } from '../../design/tokens';
 import { ListGroup, ListIcon, ListRow } from '../../components/ui/ListRow';
 import { formatGel } from '../../utils/format';
@@ -19,10 +20,9 @@ import { useDocumentTitle } from '../../hooks/useDocumentTitle';
  * (X5-17: экран тянул 1,1 МБ ради картинок 36 px). Только сдаваемые кабинеты.
  */
 export function MobilePlaces() {
-    // neo_school is the historical 3rd location not currently used for
-    // active bookings; hide it from the catalog. Capsules are listed as
-    // separate cabinets too.
-    const locations = LOCATIONS.filter(l => l.id !== 'neo_school');
+    // Только работающие центры: закрытые One/Uni и Neo School не показываем
+    // (владелец 03.12.2026: «убрать все артефакты прошлой структуры»).
+    const locations = activeLocations();
     useDocumentTitle('Наши центры');
 
     return (

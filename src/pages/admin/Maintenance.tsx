@@ -393,7 +393,7 @@ function CreateSheet({ open, onClose, onCreated, resourceName }: {
         try {
             const created = await maintenanceApi.create({
                 resourceId: resource.id,
-                locationId: resource.locationId || 'unbox_one',
+                locationId: resource.locationId || 'unbox_99',
                 dateFrom,
                 dateTo: dateTo || null,
                 startTime,

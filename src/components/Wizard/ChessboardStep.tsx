@@ -175,7 +175,7 @@ export function ChessboardStep({ embedded = false }: { embedded?: boolean }) {
     );
 
     // Auto-expand to all locations when current location has no matching cabinets
-    // (e.g. group/intervision is only available in Unbox Uni — rooms 7/8/9)
+    // (e.g. group/intervision only in group-capable rooms; UNBOX 99 — кабинеты 3 и 4)
     const [autoExpanded, setAutoExpanded] = useState(false);
     useEffect(() => {
         if (!locationId || showAllLocations) { setAutoExpanded(false); return; }
@@ -933,7 +933,7 @@ export function ChessboardStep({ embedded = false }: { embedded?: boolean }) {
                         background: STATUS.pending.bg,
                         borderRadius: 8, fontSize: 12, color: STATUS.pending.fg, lineHeight: 1.4,
                     }}>
-                        Для формата «{bookingFormat === 'group' ? 'Группа' : 'Интервизия'}» подходящие кабинеты есть только в <b>Unbox Uni</b> — показан расширенный список.
+                        Для формата «{bookingFormat === 'group' ? 'Группа' : 'Интервизия'}» в этом центре нет подходящих кабинетов — показаны кабинеты других центров.
                     </div>
                 )}
 
@@ -1103,7 +1103,7 @@ export function ChessboardStep({ embedded = false }: { embedded?: boolean }) {
                             date={date}
                             startTime={waitlistData?.time || ''}
                             endTime={wlEnd}
-                            extraNote="Уведомим, как только в этом филиале освободится любой кабинет в это же время."
+                            extraNote="Уведомим, как только в этом центре освободится любой кабинет в это же время."
                         />
                     );
                 })()}
@@ -1282,7 +1282,7 @@ export function ChessboardStep({ embedded = false }: { embedded?: boolean }) {
                     background: STATUS.pending.bg,
                     borderRadius: 0, fontSize: 14, color: STATUS.pending.fg, lineHeight: 1.5,
                 }}>
-                    Для формата «{bookingFormat === 'group' ? 'Группа' : 'Интервизия'}» подходящие кабинеты есть только в <b>Unbox Uni</b> (кабинеты 7 и 8) — показан расширенный список.
+                    Для формата «{bookingFormat === 'group' ? 'Группа' : 'Интервизия'}» в этом центре нет подходящих кабинетов — показаны кабинеты других центров.
                 </div>
             )}
 
@@ -1634,7 +1634,7 @@ export function ChessboardStep({ embedded = false }: { embedded?: boolean }) {
                         date={date}
                         startTime={waitlistData?.time || ''}
                         endTime={wlEnd}
-                        extraNote="Уведомим, как только в этом филиале освободится любой кабинет в это же время."
+                        extraNote="Уведомим, как только в этом центре освободится любой кабинет в это же время."
                     />
                 );
             })()}

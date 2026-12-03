@@ -45,7 +45,7 @@ export function CrmLayout() {
             { label: 'Новый клиент', sub: 'Создать карточку', path: '/crm/clients?new=1', icon: UserPlus },
             { label: 'Новая сессия', sub: 'Записать встречу', path: '/crm/sessions?new=1', icon: Calendar },
         ]),
-        { label: 'Забронировать кабинет', sub: 'Unbox One · Uni · Neo', path: '/crm/bookings', icon: Plus },
+        { label: 'Забронировать кабинет', sub: 'UNBOX 99', path: '/crm/bookings', icon: Plus },
         {
             label: 'Открыть Google Календарь',
             sub: calendarId ? 'Ваш личный календарь' : 'Google Календарь',

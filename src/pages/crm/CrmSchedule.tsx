@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { specialistsApi, type ScheduleSlot, type Appointment } from '../../api/specialists';
 import { LOCATIONS } from '../../utils/data';
+import { activeLocations, closedCenterLabel } from '../../utils/activeCenters';
 import { useUserStore } from '../../store/userStore';
 import { ADMIN_ROLES } from '../../utils/permissions';
 import { Link } from 'react-router-dom';
@@ -19,7 +20,7 @@ import { MobileCrmSchedule } from '../mobile/crm/MobileCrmSchedule';
 const DOW_LABELS = ['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота', 'Воскресенье'];
 const LOCATION_OPTIONS = [
     { value: '__online__', label: 'Онлайн', icon: Video },
-    ...LOCATIONS.filter(l => l.id !== 'neo_school').map(l => ({ value: l.id, label: l.name, icon: MapPin })),
+    ...activeLocations().map(l => ({ value: l.id, label: l.name, icon: MapPin })),
 ];
 
 export interface DayRange {
@@ -36,7 +37,7 @@ export interface DaySchedule {
     ranges: DayRange[];
 }
 
-const DEFAULT_RANGE = (): DayRange => ({ start_time: '10:00', end_time: '18:00', location_id: 'unbox_uni' });
+const DEFAULT_RANGE = (): DayRange => ({ start_time: '10:00', end_time: '18:00', location_id: 'unbox_99' });
 
 // Date-specific override: either mark the day off (is_available=false)
 // or override the weekly schedule for that date (custom hours/location).
@@ -57,7 +58,7 @@ const emptyOverride = (): OverrideEntry => ({
     is_available: false,
     start_time: '10:00',
     end_time: '18:00',
-    location_id: 'unbox_uni',
+    location_id: 'unbox_99',
 });
 
 /** `compact` — экран открыт в мобильном CRM (/m/crm/schedule): узкая
@@ -919,6 +920,7 @@ function GridHouseDayRow({
                                     {LOCATION_OPTIONS.map(opt => (
                                         <option key={opt.value} value={opt.value}>{opt.label}</option>
                                     ))}
+                                    {closedCenterLabel(range.location_id) && <option value={range.location_id}>{closedCenterLabel(range.location_id)}</option>}
                                 </select>
                                 {hasMultiple && (
                                     <button
@@ -1147,6 +1149,7 @@ function GridHouseOverrideRow({
                         {LOCATION_OPTIONS.map(opt => (
                             <option key={opt.value} value={opt.value}>{opt.label}</option>
                         ))}
+                        {closedCenterLabel(override.location_id) && <option value={override.location_id}>{closedCenterLabel(override.location_id)}</option>}
                     </select>
                 ) : (
                     <span style={{ ...GH_MONO_LABEL }}>—</span>

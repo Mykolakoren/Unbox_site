@@ -82,7 +82,7 @@ export function AnalyticsCharts({ bookings = [], revenueDaily, from, to, periodL
         <div className="lg:col-span-2 bg-card p-6 border border-ink-10">
           <h3 className="font-semibold text-title mb-1 text-ink">Выручка по дням</h3>
           <p className="text-small text-ink-60 mb-6">
-            За {label} · все филиалы · без корректировок · всего <span className="num text-ink">{formatGel(revenueTotal, { fraction: 0 })}</span>
+            За {label} · все центры · без корректировок · всего <span className="num text-ink">{formatGel(revenueTotal, { fraction: 0 })}</span>
           </p>
           <div className="h-72 w-full">
             <ResponsiveContainer width="100%" height="100%">

@@ -70,7 +70,7 @@ export function prepareRepeat(source: BookingHistoryItem): Date | null {
     const resource = RESOURCES.find(r => r.id === source.resourceId);
     useBookingStore.getState().reset();
     useBookingStore.setState({
-        locationId: resource?.locationId || 'unbox_one',
+        locationId: resource?.locationId || 'unbox_99',
         date: pick,
         format: source.format || 'individual',
         selectedSlots: slotStrs,

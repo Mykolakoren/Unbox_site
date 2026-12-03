@@ -58,9 +58,6 @@ function ContactLink({ href, icon, label }: { href: string; icon: ReactNode; lab
 // Per-center offline tags (new in May 2026 — see CrmProfile FormatCheckbox).
 const PROFILE_LOCATIONS = [
     { tag: 'OFFLINE_UNBOX_99',   id: 'unbox_99',   label: 'UNBOX 99' },
-    { tag: 'OFFLINE_UNBOX_ONE',  id: 'unbox_one',  label: 'Unbox One' },
-    { tag: 'OFFLINE_UNBOX_UNI',  id: 'unbox_uni',  label: 'Unbox Uni' },
-    { tag: 'OFFLINE_NEO_SCHOOL', id: 'neo_school', label: 'Neo School' },
 ];
 
 const monoLabel: React.CSSProperties = {

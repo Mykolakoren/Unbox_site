@@ -59,6 +59,7 @@ import { SkipSheet } from './mobile/SkipSheet';
 import { bookingEntry } from './mobile/bookingView';
 import { locationMapUrl } from '../utils/mapLink';
 import { isBookingAdmin } from './mobile/crmAccess';
+import { activeLocations, hasSeveralCenters } from '../utils/activeCenters';
 
 /** «На пересдаче» — подтверждённая бронь, которую клиент выставил на
  *  пересдачу (флаг isReRentListed, не отдельный статус). Вид — как у
@@ -665,7 +666,7 @@ function BookingsChessboard({
         // Sync selection into bookingStore for the checkout wizard.
         bookingStoreActions.reset();
         useBookingStore.setState({
-            locationId: resource?.locationId || 'unbox_one',
+            locationId: resource?.locationId || 'unbox_99',
             date: selectedDate,
             format: (resource?.formats?.[0] as any) || 'individual',
             selectedSlots: [...newSlots],
@@ -698,7 +699,7 @@ function BookingsChessboard({
         try {
             const result = await bookingsApi.createRecurringBooking({
                 resourceId: block.resId,
-                locationId: resource?.locationId || 'unbox_one',
+                locationId: resource?.locationId || 'unbox_99',
                 startTime,
                 duration,
                 format: (resource?.formats?.[0] as string) || 'individual',
@@ -1442,7 +1443,7 @@ function BookingsChessboard({
                     date={waitlistTarget?.date ?? new Date()}
                     startTime={waitlistTarget?.startTime ?? ''}
                     endTime={waitlistTarget?.endTime ?? ''}
-                    extraNote="Уведомим, как только в этом филиале освободится любой кабинет в это же время."
+                    extraNote="Уведомим, как только в этом центре освободится любой кабинет в это же время."
                 />
                 {trimBooking && (
                     <TrimBookingModal
@@ -2244,7 +2245,7 @@ function BookingsChessboard({
                 date={waitlistTarget?.date ?? new Date()}
                 startTime={waitlistTarget?.startTime ?? ''}
                 endTime={waitlistTarget?.endTime ?? ''}
-                extraNote="Уведомим, как только в этом филиале освободится любой кабинет в это же время."
+                extraNote="Уведомим, как только в этом центре освободится любой кабинет в это же время."
             />
         </div>
     );
@@ -2375,7 +2376,7 @@ export function MyBookingsPage() {
         const forceView = (location.state as any)?.forceView as 'grid' | 'list' | 'series' | undefined;
         if (focusId) {
             const r = RESOURCES.find(x => x.id === focusId);
-            if (r?.locationId) setMobileLocFilter(r.locationId);
+            if (r?.locationId && activeLocations().some(l => l.id === r.locationId)) setMobileLocFilter(r.locationId);
         }
         if (forceView && forceView !== viewMode) {
             setViewMode(forceView);
@@ -3057,7 +3058,7 @@ function BookingCard({
     const startsIn = isUpcomingActive && startAt ? formatStartsIn(startAt) : '';
     const resource = RESOURCES.find(r => r.id === booking.resourceId);
     const centerName = LOCATIONS.find(l => l.id === (resource?.locationId || booking.locationId))?.name
-        || (booking.locationId === 'unbox_one' ? 'Unbox One' : 'Unbox Uni');
+        || 'Unbox';
     const formatName = booking.format === 'individual' ? 'Индивидуально'
         : booking.format === 'intervision' ? 'Интервизия' : 'Группа';
 
@@ -3082,11 +3083,9 @@ function BookingCard({
     const addToCalendar = () => {
         if (!startAt) return;
         const end = new Date(startAt.getTime() + booking.duration * 60000);
-        const location = resource?.locationId === 'unbox_99' ? 'UNBOX 99, ул. Парнаваз Мепе 99, Батуми'
-            : resource?.locationId === 'unbox_one' ? 'Unbox One, ул. Палиашвили 4, Батуми'
-            : resource?.locationId === 'unbox_uni' ? 'Unbox Uni, ул. Тбел Абусеридзе 38, Батуми'
-            : resource?.locationId === 'neo_school' ? 'Neo School, ул. Сулаберидзе 80, Батуми'
-            : 'Unbox, Батуми';
+        // Адрес — из данных центра (один источник), а не из списка старых адресов.
+        const center = LOCATIONS.find(l => l.id === (resource?.locationId || booking.locationId));
+        const location = center ? `${center.name}, ${center.address}, Батуми` : 'Unbox, Батуми';
         const userName = useUserStore.getState().currentUser?.name || '';
         window.open(generateGoogleCalendarUrl({
             title: `Unbox: ${resource?.name || 'Кабинет'}`,
@@ -3465,7 +3464,7 @@ function CrmQuickBookingModal({
                 // needed).
                 const result = await bookingsApi.createRecurringBooking({
                     resourceId: bookResId,
-                    locationId: bookResource?.locationId || 'unbox_one',
+                    locationId: bookResource?.locationId || 'unbox_99',
                     startTime: slot.time,
                     duration,
                     format: chosenFormat,
@@ -4078,7 +4077,8 @@ function GridHouseMyBookings({
                         </button>
                     );
                 })}
-                {viewMode === 'grid' && (
+                {viewMode === 'grid' && hasSeveralCenters() && (
+                    // 03.12.2026: только работающие центры; при одном центре выбора нет.
                     // Раньше тут был ряд chip-кнопок «Все / Unbox One / Unbox Uni /
                     // Neo School», который не влезал в ширину мобильного экрана —
                     // правый край обрезался. На мобильном собираем всё в один
@@ -4093,12 +4093,12 @@ function GridHouseMyBookings({
                                 className="min-h-11 max-w-[160px] rounded-lg border border-ink-20 bg-card px-2 text-small text-ink"
                             >
                                 <option value="all">Все центры</option>
-                                {LOCATIONS.map(loc => (
+                                {activeLocations().map(loc => (
                                     <option key={loc.id} value={loc.id}>{loc.name}</option>
                                 ))}
                             </select>
                         ) : (
-                            [{ id: 'all', name: 'Все центры' }, ...LOCATIONS].map(loc => {
+                            [{ id: 'all', name: 'Все центры' }, ...activeLocations()].map(loc => {
                                 const on = mobileLocFilter === loc.id;
                                 return (
                                     <button

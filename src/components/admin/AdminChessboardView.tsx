@@ -53,6 +53,7 @@ import { toastApiError } from '../../utils/errors';
 import { themed } from '../../design/tokens';
 import { isResourceOpenOn } from '../../utils/locationDates';
 import { isPinnedRoom } from '../../utils/roomAccess';
+import { activeLocations, hasSeveralCenters } from '../../utils/activeCenters';
 
 const _adminMinToTime = (m: number) =>
     `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
@@ -1303,7 +1304,7 @@ export function AdminChessboardView() {
             <div className="space-y-3 pb-28">
                 {/* Location filter */}
                 <div className="flex gap-1.5 overflow-x-auto pb-1 scrollbar-hide">
-                    {[{ id: 'all', name: 'Все' } as const, ...LOCATIONS].map(loc => (
+                    {hasSeveralCenters() && [{ id: 'all', name: 'Все' } as const, ...activeLocations()].map(loc => (
                         <button
                             key={loc.id}
                             onClick={() => setFilterLocation(loc.id)}
@@ -1751,7 +1752,7 @@ export function AdminChessboardView() {
                 </div>
 
                 <div className="flex gap-1.5 flex-wrap ml-auto">
-                    {[{ id: 'all', name: 'Все' } as const, ...LOCATIONS].map(loc => (
+                    {hasSeveralCenters() && [{ id: 'all', name: 'Все' } as const, ...activeLocations()].map(loc => (
                         <button
                             key={loc.id}
                             onClick={() => setFilterLocation(loc.id)}
@@ -2420,7 +2421,7 @@ export function AdminChessboardView() {
                 date={waitlistTarget?.date ?? new Date()}
                 startTime={waitlistTarget?.startTime ?? ''}
                 endTime={waitlistTarget?.endTime ?? ''}
-                extraNote="Уведомим, как только в этом филиале освободится любой кабинет в это же время."
+                extraNote="Уведомим, как только в этом центре освободится любой кабинет в это же время."
             />
         </div>
     );
@@ -2720,7 +2721,7 @@ function AdminQuickBookingModal({
             if (recurringPattern) {
                 const result = await bookingsApi.createRecurringBooking({
                     resourceId: bookResId,
-                    locationId: bookResource?.locationId || 'unbox_one',
+                    locationId: bookResource?.locationId || 'unbox_99',
                     startTime: slot.time,
                     duration,
                     format: effectiveFormat,
@@ -2885,7 +2886,7 @@ function AdminQuickBookingModal({
                 </div>
 
                 {/* Формат — показываем только если кабинет поддерживает >1.
-                    Для индивидуальных (кабинеты 1, 2, 5, 6, капсулы) этот
+                    Для индивидуальных (UNBOX 99 — кабинеты 1 и 2) этот
                     блок скрыт, чтобы не загромождать форму. */}
                 {(resource?.formats?.length ?? 0) > 1 && (
                     <div>

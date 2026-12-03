@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { useUserStore } from '../../store/userStore';
 import { RESOURCES, LOCATIONS } from '../../utils/data';
+import { activeLocations } from '../../utils/activeCenters';
 import { Search, LayoutGrid, List, Check, X, Loader2, MousePointerClick } from 'lucide-react';
 import clsx from 'clsx';
 import { AdminChessboardView } from '../../components/admin/AdminChessboardView';
@@ -106,7 +107,9 @@ const ghTableLinkBtn = (color: string): React.CSSProperties => ({
 });
 
 // Филиалы для фильтра списка — те же, что в шахматке.
-const BRANCHES = LOCATIONS;
+// Только работающие центры (03.12.2026): закрытых в фильтре нет; при одном центре фильтра нет вовсе.
+// Функция, а не константа модуля: список читает хранилище центров — считаем при показе.
+const branches = () => activeLocations();
 
 /** Филиал брони: из брони, а у старых броней без него — по кабинету. */
 function bookingBranch(b: BookingHistoryItem): string | undefined {
@@ -124,7 +127,13 @@ export function AdminBookings() {
     const [timeFilter, setTimeFilter] = useState<TimeFilter>('all');
     // Филиал (владелец 06.10): выбор помним на этом компьютере.
     const [branchFilter, setBranchFilterState] = useState<string>(() => {
-        try { return localStorage.getItem('admin.bookings.branch') || 'all'; } catch { return 'all'; }
+        // Сохранённый закрытый центр (или фильтр при одном центре) — сбрасываем на «все»:
+        // иначе список молча показывал бы только брони Палиашвили или Абусеридзе.
+        try {
+            const v = localStorage.getItem('admin.bookings.branch') || 'all';
+            const list = branches();
+            return list.length > 1 && list.some(l => l.id === v) ? v : 'all';
+        } catch { return 'all'; }
     });
     const setBranchFilter = (v: string) => {
         setBranchFilterState(v);
@@ -1037,9 +1046,9 @@ function GridHouseAdminBookings(props: GHAdminBookingsProps) {
                                 );
                             })}
                         </div>
-                        {/* Фильтр по филиалу (владелец 06.10) */}
-                        <div data-branch-filter style={{ display: 'flex', gap: 0, border: `1px solid ${GH.ink}`, borderTop: 'none', flexWrap: 'wrap', overflowX: 'auto' }}>
-                            {[{ value: 'all', label: 'Все филиалы' }, ...BRANCHES.map(l => ({ value: l.id, label: l.name }))].map((o) => {
+                        {/* Фильтр по филиалу (владелец 06.10). Один работающий центр — фильтра нет. */}
+                        {branches().length > 1 && <div data-branch-filter style={{ display: 'flex', gap: 0, border: `1px solid ${GH.ink}`, borderTop: 'none', flexWrap: 'wrap', overflowX: 'auto' }}>
+                            {[{ value: 'all', label: 'Все филиалы' }, ...branches().map(l => ({ value: l.id, label: l.name }))].map((o) => {
                                 const active = branchFilter === o.value;
                                 return (
                                     <button
@@ -1066,7 +1075,7 @@ function GridHouseAdminBookings(props: GHAdminBookingsProps) {
                                     </button>
                                 );
                             })}
-                        </div>
+                        </div>}
                         {/* «Оплачено сегодня» (08.10). У «только просмотра» кнопки нет: сверка
                             кассы — деньги, сервер ему её не отдаёт (01.12.2026). */}
                         {!moneyHiddenList && (

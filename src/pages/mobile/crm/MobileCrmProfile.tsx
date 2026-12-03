@@ -59,9 +59,6 @@ function snapshot(p: ProfileData | null): string {
 const FORMAT_OPTIONS = [
     { id: 'ONLINE', label: 'Онлайн' },
     { id: 'OFFLINE_UNBOX_99', label: 'UNBOX 99' },
-    { id: 'OFFLINE_UNBOX_ONE', label: 'Unbox One' },
-    { id: 'OFFLINE_UNBOX_UNI', label: 'Unbox Uni' },
-    { id: 'OFFLINE_NEO_SCHOOL', label: 'Neo School' },
 ];
 
 export function MobileCrmProfile() {

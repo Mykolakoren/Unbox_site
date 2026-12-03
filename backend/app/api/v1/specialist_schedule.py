@@ -268,6 +268,19 @@ def get_available_slots(
     today = _now_tb.date()
     now_minutes = _now_tb.hour * 60 + _now_tb.minute
 
+    # Закрытые центры (владелец 03.12.2026: «убрать все артефакты прошлой
+    # структуры»). У специалистов в расписании остались окна в One и Uni —
+    # клиент видел их на странице специалиста и мог записаться в закрытый центр.
+    from app.services.location_dates import location_closure_reason
+    _locs: dict = {}
+
+    def _closed(loc_id: Optional[str], day: date) -> bool:
+        if not loc_id:
+            return False  # онлайн
+        if loc_id not in _locs:
+            _locs[loc_id] = session.get(Location, loc_id)
+        return location_closure_reason(_locs[loc_id], day) is not None
+
     while current <= d_to:
         dow = current.weekday()  # 0=Mon
 
@@ -284,6 +297,8 @@ def get_available_slots(
         for ws in work_slots:
             # Filter by location if requested
             if location_id is not None and ws.location_id != location_id:
+                continue
+            if _closed(ws.location_id, current):
                 continue
 
             slot_start = _time_to_minutes(ws.start_time)
@@ -360,6 +375,13 @@ def create_appointment(
     specialist = _get_specialist_or_404(session, specialist_id)
     if not specialist.is_verified:
         raise HTTPException(404, "Specialist not found")
+
+    # Закрытый центр — запись не принимаем (страница могла быть открыта до закрытия).
+    if data.location_id:
+        from app.services.location_dates import location_closure_reason
+        reason = location_closure_reason(session.get(Location, data.location_id), data.date)
+        if reason:
+            raise HTTPException(400, reason)
 
     # Validate: slot must be in specialist's schedule
     # (simplified: just check no conflicts)

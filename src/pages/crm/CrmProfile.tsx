@@ -21,19 +21,17 @@ const SPECIALIZATION_SUGGESTIONS = [
 /** Single source of truth for format/location flags stored in
  *  Specialist.formats (JSON list of strings).
  *  - ONLINE                — works online.
- *  - OFFLINE_UNBOX_ONE     — works in Unbox One (Палиашвили 4).
- *  - OFFLINE_UNBOX_UNI     — works in Unbox Uni (Тбел Абусеридзе 38).
- *  - OFFLINE_NEO_SCHOOL    — works in Neo School (Сулаберидзе 80).
+ *  - OFFLINE_UNBOX_99      — works in UNBOX 99 (Парнаваз Мепе 99).
+ *  Старые метки центров (OFFLINE_UNBOX_ONE/UNI, OFFLINE_NEO_SCHOOL) с 03.12.2026
+ *  в выборе не предлагаются: центры закрыты. В сохранённых анкетах они
+ *  остаются и читаются как «очно».
  *  Legacy values (OFFLINE, OFFLINE_ROOM, OFFLINE_CAPSULE) are treated as
  *  "OFFLINE without specific location" — interpreted at render time as
  *  "in any Unbox center" until the specialist edits and saves. */
 const ONLINE_FLAG = 'ONLINE';
-const OFFLINE_LEGACY = ['OFFLINE', 'OFFLINE_ROOM', 'OFFLINE_CAPSULE'];
+const OFFLINE_LEGACY = ['OFFLINE', 'OFFLINE_ROOM', 'OFFLINE_CAPSULE', 'OFFLINE_UNBOX_ONE', 'OFFLINE_UNBOX_UNI', 'OFFLINE_NEO_SCHOOL', 'OFFLINE_NEO', 'OFFLINE_TBEL', 'OFFLINE_PALIASHVILI'];
 const LOCATION_OPTIONS = [
     { value: 'OFFLINE_UNBOX_99',   id: 'unbox_99',   label: 'UNBOX 99',   address: 'Парнаваз Мепе 99' },
-    { value: 'OFFLINE_UNBOX_ONE',  id: 'unbox_one',  label: 'Unbox One',  address: 'Палиашвили 4' },
-    { value: 'OFFLINE_UNBOX_UNI',  id: 'unbox_uni',  label: 'Unbox Uni',  address: 'Тбел Абусеридзе 38' },
-    { value: 'OFFLINE_NEO_SCHOOL', id: 'neo_school', label: 'Neo School', address: 'Сулаберидзе 80' },
 ];
 
 interface ProfileData {

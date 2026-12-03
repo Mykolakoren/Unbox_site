@@ -29,6 +29,7 @@ import { crmApi, type CrmClient, type CrmSession } from '../../api/crm';
 import { bookingsApi } from '../../api/bookings';
 import type { BookingHistoryItem } from '../../store/types';
 import { LOCATIONS, RESOURCES } from '../../utils/data';
+import { activeLocations, hasSeveralCenters } from '../../utils/activeCenters';
 import { parseUTC, tbilisiNow } from '../../utils/dateUtils';
 import { toTbilisiNaive, utcNaiveToTbilisi } from '../../utils/crmNextSession';
 import { createSessionResolvingCalendar } from '../../utils/crmCalendarConflict';
@@ -519,11 +520,13 @@ function RoomPicker({ rooms, value, onChange, location, setLocation }: {
 }) {
     return (
         <div>
+            {hasSeveralCenters() && (
             <div className="ui-chip-row" role="group" aria-label="Филиал" style={{ marginBottom: 8 }}>
-                {[{ id: 'all', name: 'Все' }, ...LOCATIONS].map(l => (
+                {[{ id: 'all', name: 'Все' }, ...activeLocations()].map(l => (
                     <Chip key={l.id} selected={location === l.id} onClick={() => setLocation(l.id)}>{l.name}</Chip>
                 ))}
             </div>
+            )}
             {rooms.length === 0 ? (
                 <div style={{ fontSize: 13, color: 'var(--color-ink-60)' }}>На это время свободных кабинетов нет — выберите другое время или «Без кабинета».</div>
             ) : (

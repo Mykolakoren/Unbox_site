@@ -307,7 +307,9 @@ def test_bookings_filters_one_row():
     assert "status={b.status}" in raw[i:i + 200], "статус снова справа, рядом с меткой оплаты"
     row = _code(MA + "AdminBookingRow.tsx")
     assert "statusLabel('booking', status, 'staff')" in row and "subtitle=" in row and "trail={badge}" in row
-    assert "label: 'Unbox One'" not in b and "LOC_LABEL" in b
+    assert "label: 'Unbox One'" not in b
+    # 03.12.2026: фильтр центров — только работающие центры, при одном центре скрыт.
+    assert "hasSeveralCenters() && (" in b and "activeLocations().map(l => l.id)" in b and "'unbox_one'" not in b
 
 
 def test_checklist_card():

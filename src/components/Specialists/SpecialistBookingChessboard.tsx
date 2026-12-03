@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { specialistsApi, type AvailableSlot, type AppointmentCreate } from '../../api/specialists';
 import { LOCATIONS } from '../../utils/data';
+import { activeLocations } from '../../utils/activeCenters';
 import { PhoneInput } from '../ui/PhoneInput';
 import { ChevronLeft, ChevronRight, MapPin, Video, Loader2, Check, X } from 'lucide-react';
 import { format, startOfWeek, addDays, addWeeks, subWeeks, isSameDay, isToday } from 'date-fns';
@@ -142,7 +143,7 @@ export function SpecialistBookingChessboard({ specialistId, specialistName, form
                     <Video size={12} /> Онлайн
                 </button>
             )}
-            {hasOffline && LOCATIONS.filter(l => l.id !== 'neo_school').map(loc => (
+            {hasOffline && activeLocations().map(loc => (
                 <button
                     key={loc.id}
                     onClick={() => setLocationFilter(loc.id)}

@@ -9,7 +9,7 @@ import type { Specialist } from './Specialists/SpecialistCard';
 const FORMAT_LABEL: Record<string, string> = {
     ONLINE: 'Онлайн',
     OFFLINE_ROOM: 'Оффлайн',
-    OFFLINE_CAPSULE: 'Капсула',
+    OFFLINE_CAPSULE: 'Оффлайн', // капсул с 01.12.2026 нет
 };
 
 const FORMAT_ICON: Record<string, React.FC<{ size: number; className?: string }>> = {

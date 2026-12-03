@@ -237,7 +237,7 @@ export const createBookingSlice: StateCreator<UserStore, [], [], BookingSlice> =
             const res = await bookingsApi.createMultiSlotBooking({
                 slots: bookingsData.map((b: any) => ({
                     resourceId: b.resourceId,
-                    locationId: b.locationId || 'unbox_one',
+                    locationId: b.locationId || 'unbox_99',
                     date: typeof b.date === 'string' ? b.date : new Date(b.date).toISOString().slice(0, 10),
                     startTime: b.startTime,
                     duration: b.duration,
