@@ -609,6 +609,9 @@ export function AddCashboxTransactionModal({ isOpen, onClose, onUndone, defaultB
                         нажатие снимает выбор: операции без филиала бывают
                         (общие расходы по проекту), но теперь это видимое
                         решение, а не молчаливое значение по умолчанию. */}
+                    {/* Касса одна (с 01.12.2026) — выбирать нечего, снять выбор нельзя:
+                        иначе операция уходит «без кассы» и выпадает из остатка (курьер 03.12). */}
+                    {BRANCHES.length > 1 && (
                     <div>
                         <div id={`${fid}-branch`} className="block text-sm font-medium text-gray-700 mb-1.5">Филиал</div>
                         <div className="grid grid-cols-2 gap-2" role="group" aria-labelledby={`${fid}-branch`}>
@@ -629,10 +632,11 @@ export function AddCashboxTransactionModal({ isOpen, onClose, onUndone, defaultB
                         </div>
                         {!branch && (
                             <p className="mt-2 text-xs text-[var(--status-pending-fg)] leading-snug">
-                                Филиал не выбран — операция не попадёт в остаток ни Uni, ни One.
+                                Филиал не выбран — операция не попадёт в остаток ни одной кассы.
                             </p>
                         )}
                     </div>
+                    )}
 
                     {/* Description */}
                     <div>

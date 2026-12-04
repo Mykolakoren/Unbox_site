@@ -26,8 +26,14 @@ _TBILISI = timedelta(hours=4)
 
 
 def cash_branch_for_new(branch: Optional[str], when_utc_naive: Optional[datetime]) -> Optional[str]:
-    """Касса для НОВОЙ операции. Правку старых операций не трогаем."""
-    if branch not in CLOSED_CASHBOXES or when_utc_naive is None:
+    """Касса для НОВОЙ операции. Правку старых операций не трогаем.
+
+    Без кассы (пусто) с 01.12 тоже пишем в UNBOX 99: касса одна, а операция
+    «без филиала» выпадает из её остатка (курьер 8 ₾, 03.12 — владелец 03.12).
+    """
+    if when_utc_naive is None:
+        return branch
+    if branch and branch not in CLOSED_CASHBOXES:
         return branch
     if (when_utc_naive + _TBILISI).date() >= ONE_CASHBOX_FROM:
         return ONE_CASHBOX

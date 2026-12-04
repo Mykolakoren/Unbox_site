@@ -37,6 +37,8 @@ import { CASH_BRANCHES, CASH_BRANCHES_HISTORY } from '../../../utils/cashBranch'
 
 // Фильтр — все кассы истории (старые операции подписаны One/Uni); смена — только действующая касса.
 const BRANCHES = ['all', ...CASH_BRANCHES_HISTORY, 'Neo School'] as const;
+/** С 01.12.2026 касса одна — экран без выбора филиала (владелец 03.12). */
+const ONE_CASHBOX = CASH_BRANCHES.length === 1;
 type Branch = string;
 type Period = 'day' | 'week' | 'month';
 /** Раздел кассы на телефоне: операции, «Итоги дня», «Недельные скидки» (02.10). */
@@ -306,7 +308,8 @@ function MobileAdminFinanceScreen() {
             )}
 
             {/* Филиал — один фильтр на весь экран (недельные скидки — по всем филиалам). */}
-            {view !== 'rebates' && (
+            {/* Касса одна (с 01.12.2026) — фильтр филиалов не показываем: история старых касс видна в журнале. */}
+            {view !== 'rebates' && !ONE_CASHBOX && (
             <div role="group" aria-label="Филиал" className="ui-chip-row ui-chip-row--scroll" style={{ marginBottom: 12, paddingBottom: 4 }}>
                 {BRANCHES.map(b => (
                     <Chip
@@ -333,7 +336,7 @@ function MobileAdminFinanceScreen() {
                 всегда видна (G9-10), тихой кнопкой здесь же; при «Все» — сначала филиал. */}
             <section aria-label="Сейчас в кассе" style={{ marginBottom: 16 }}>
                 <SummaryCard
-                    label={`Сейчас в кассе · ${branch === 'all' ? 'все филиалы' : shortBranch(branch)}`}
+                    label={ONE_CASHBOX ? 'Сейчас в кассе' : `Сейчас в кассе · ${branch === 'all' ? 'все филиалы' : shortBranch(branch)}`}
                     aside={
                         <Button
                             variant="secondary"
@@ -418,7 +421,7 @@ function MobileAdminFinanceScreen() {
                         <TotalCell icon={<Wallet size={14} aria-hidden="true" />} label="Разница" value={totals?.net} />
                     </div>
                     <div className="num-inline" style={{ fontSize: 14, color: 'var(--color-ink-60)', lineHeight: 1.45 }}>
-                        {periodCaption}{branch === 'all' ? ', все филиалы' : `, ${branch}`}
+                        {periodCaption}{ONE_CASHBOX ? '' : branch === 'all' ? ', все филиалы' : `, ${branch}`}
                         {summary && summary.adjustmentCount > 0 && (
                             <>
                                 {' '}· корректировки (не деньги):
@@ -548,9 +551,10 @@ function MobileAdminFinanceScreen() {
                     branch={branch}
                     systemBalance={balances.cash ?? 0}
                     blind={hideCash}
-                    onClose={() => setCloseShiftOpen(false)}
+                    onClose={() => { setCloseShiftOpen(false); if (ONE_CASHBOX) setBranch('all'); }}
                     onClosed={async () => {
                         setCloseShiftOpen(false);
+                        if (ONE_CASHBOX) setBranch('all');
                         // После закрытия — рефреш балансов, транзакций и итогов.
                         await reloadAll();
                     }}

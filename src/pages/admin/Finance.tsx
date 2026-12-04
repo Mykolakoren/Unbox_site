@@ -47,6 +47,10 @@ type TxType = 'all' | 'income' | 'expense';
 const BRANCHES: readonly string[] = CASH_BRANCHES_HISTORY;
 /** Короткие имена филиалов для подписей («Uni», «One»). */
 const BRANCH_SHORT: Record<string, string> = CASH_BRANCH_SHORT;
+/** С 01.12.2026 касса одна — выбор филиала и подписи «все филиалы» не показываем (владелец 03.12). */
+const ONE_CASHBOX = CASH_BRANCHES.length === 1;
+/** Корректировка при одной кассе: наличные — касса UNBOX 99, карты — общие счета (без филиала). */
+const corrBranchFor = (account: string): string => (account === 'cash' ? CASH_BRANCHES[0] : '');
 
 // Сколько операций за период тянем за раз — это потолок бэкенда
 // (/cashbox/transactions, limit ≤ 1000). Было 200: за «Диапазон» или
@@ -487,7 +491,7 @@ function GridHouseAdminFinance(p: GHAFProps) {
 
     const shiftOpen = !!p.currentOpenShift;
     const openedAt = p.currentOpenShift?.openedAt ? formatTime(parseUTC(p.currentOpenShift.openedAt), { timeZone: BATUMI_TZ }) : null;
-    const branchLabel = p.selectedBranch ? (BRANCH_SHORT[p.selectedBranch] || p.selectedBranch) : 'все филиалы';
+    const branchLabel = p.selectedBranch ? (BRANCH_SHORT[p.selectedBranch] || p.selectedBranch) : (ONE_CASHBOX ? '' : 'все филиалы');
 
     const periodTabs: { value: PeriodMode; label: string }[] = [
         { value: 'day', label: 'День' },
@@ -553,7 +557,7 @@ function GridHouseAdminFinance(p: GHAFProps) {
                                             role="menuitem"
                                             className="hover:bg-ink-05"
                                             style={menuItemStyle}
-                                            onClick={() => { close(); p.setCorrBranch((CASH_BRANCHES as readonly string[]).includes(p.selectedBranch) ? p.selectedBranch : ''); p.setShowCorrection(true); }}
+                                            onClick={() => { close(); p.setCorrBranch(ONE_CASHBOX ? corrBranchFor(p.corrAccount) : (CASH_BRANCHES as readonly string[]).includes(p.selectedBranch) ? p.selectedBranch : ''); p.setShowCorrection(true); }}
                                         >
                                             Корректировка остатка
                                             <span style={{ display: 'block', fontSize: 12, color: GH.ink60 }}>Установить фактический остаток на счёте</span>
@@ -601,6 +605,7 @@ function GridHouseAdminFinance(p: GHAFProps) {
                 data-testid="cash-filter"
                 style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 16, paddingBottom: 20, marginBottom: 24, borderBottom: `1px solid ${GH.ink10}` }}
             >
+                {!ONE_CASHBOX && (
                 <Segmented
                     aria-label="Филиал"
                     value={p.selectedBranch || 'all'}
@@ -610,6 +615,7 @@ function GridHouseAdminFinance(p: GHAFProps) {
                         ...BRANCHES.map(b => ({ value: b, label: BRANCH_SHORT[b] || b })),
                     ]}
                 />
+                )}
                 <Segmented
                     aria-label="Период"
                     value={p.periodMode}
@@ -722,7 +728,7 @@ function GridHouseAdminFinance(p: GHAFProps) {
                     }}
                 >
                     <span style={{ fontSize: 20, fontWeight: 600 }}>Аналитика</span>
-                    <span style={{ fontSize: 14, color: GH.ink60 }}>за {p.period.label} · все филиалы</span>
+                    <span style={{ fontSize: 14, color: GH.ink60 }}>за {p.period.label}{ONE_CASHBOX ? '' : ' · все филиалы'}</span>
                     <ChevronDown size={18} aria-hidden="true" style={{ marginLeft: 'auto', transform: p.analyticsOpen ? 'rotate(180deg)' : 'none', transition: 'transform 140ms' }} />
                 </button>
                 {p.analyticsOpen && (
@@ -810,7 +816,7 @@ function GridHouseAdminFinance(p: GHAFProps) {
                             </label>
                             <select
                                 value={p.corrAccount}
-                                onChange={e => p.setCorrAccount(e.target.value)}
+                                onChange={e => { p.setCorrAccount(e.target.value); if (ONE_CASHBOX) p.setCorrBranch(corrBranchFor(e.target.value)); }}
                                 style={{ ...hairlineInput, fontFamily: GH_MONO, fontSize: 12, letterSpacing: '0.06em', textTransform: 'uppercase' }}
                             >
                                 <option value="cash">Наличные</option>
@@ -819,6 +825,8 @@ function GridHouseAdminFinance(p: GHAFProps) {
                             </select>
                         </div>
 
+                        {/* Касса одна: наличные — UNBOX 99, карты — общие счета; выбирать нечего. */}
+                        {!ONE_CASHBOX && (
                         <div style={{ marginBottom: 20 }}>
                             <label style={{ display: 'block', fontFamily: GH_MONO, fontSize: 12, letterSpacing: '0.06em', textTransform: 'uppercase', color: GH.ink60, marginBottom: 8 }}>
                                 Филиал
@@ -832,6 +840,7 @@ function GridHouseAdminFinance(p: GHAFProps) {
                                 {CASH_BRANCHES.map(b => <option key={b} value={b}>{b}</option>)}
                             </select>
                         </div>
+                        )}
 
                         <div style={{ marginBottom: 20 }}>
                             <label style={{ display: 'block', fontFamily: GH_MONO, fontSize: 12, letterSpacing: '0.06em', textTransform: 'uppercase', color: GH.ink60, marginBottom: 8 }}>

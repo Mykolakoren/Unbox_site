@@ -65,6 +65,7 @@ function CrmQuickBookModal({
     onClose,
     onBooked,
     presetClientId,
+    presetSessionTime,
 }: {
     slot: { resId: string; time: string; date: Date; duration: number };
     crmClients: CrmClient[];
@@ -72,8 +73,16 @@ function CrmQuickBookModal({
     onBooked: (bookingId: string, clientId: string | null, price: number) => Promise<void>;
     /** 05.10: «Снять кабинет» у сессии без кабинета — клиент уже известен. */
     presetClientId?: string;
+    /** Время встречи «без кабинета» (HH:MM, Тбилиси) — для проверки, можно ли серию. */
+    presetSessionTime?: string;
 }) {
     const resource = RESOURCES.find(r => r.id === slot.resId);
+    // 04.12 (владелец): у встречи из календаря тоже можно снять кабинет серией.
+    // Сервер на каждой дате привязывает кабинет к уже существующей встрече клиента
+    // в то же время (routes.create_recurring_booking, same_day_existing) — дубля нет.
+    // Но только при точном совпадении времени: встреча в 20:15 под бронь с 20:00
+    // не совпала бы, и рядом появилась бы вторая сессия — тогда серию не даём.
+    const seriesAllowed = !presetClientId || presetSessionTime === slot.time;
     const [duration, setDuration] = useState(slot.duration);
     const [selectedClientId, setSelectedClientId] = useState(presetClientId || '');
     const [price, setPrice] = useState('');
@@ -125,6 +134,7 @@ function CrmQuickBookModal({
                 const patternLabel = recurringPattern === 'weekly' ? 'еженедельно' : recurringPattern === 'biweekly' ? 'раз в 2 нед.' : 'раз в 4 нед.';
                 toast.success(`Серия создана: ${result.created} бронирований (${patternLabel})${seriesApprovalNote(result.pendingApproval)}`);
                 await useUserStore.getState().fetchBookings();
+                await useCrmStore.getState().fetchSessions();
                 onClose();
                 return;
             }
@@ -249,13 +259,24 @@ function CrmQuickBookModal({
                                     suffix={currencySign(selectedClient.currency)}
                                 />
                             </Field>
+                            {recurringPattern && (
+                                <p style={{ margin: '6px 0 0', fontSize: 'var(--text-small)', color: 'var(--color-ink-60)' }}>
+                                    В серии цена новых встреч — из карточки клиента ({selectedClient.basePrice || 0} {currencySign(selectedClient.currency)}); у встреч, что уже есть в календаре, цена не меняется.
+                                </p>
+                            )}
                         </div>
                     )}
                 </div>
 
-                {/* Повторение. У сессии из календаря — без серии: первая встреча
-                    серии задвоилась бы с уже существующей (05.10). */}
-                {!presetClientId && <div>
+                {/* Повторение. У сессии из календаря — только если бронь начинается
+                    ровно во время встречи (иначе первая встреча задвоилась бы, 05.10). */}
+                {!seriesAllowed && (
+                    <p style={{ margin: 0, fontSize: 'var(--text-small)', color: 'var(--color-ink-60)' }}>
+                        Серией здесь не получится: встреча начинается в {presetSessionTime}, а бронь — с {slot.time}.
+                        Снимите кабинет разово или поставьте встречу в календаре ровно на :00 или :30.
+                    </p>
+                )}
+                {seriesAllowed && <div>
                     <div style={PICK_LABEL}>Повторение</div>
                     <div className="ui-chip-row" role="group" aria-label="Повторение">
                         {([
@@ -913,7 +934,9 @@ export function CrmChessboardView({ initialDate }: { initialDate?: Date } = {}) 
     }, [sessions, selectedDate]);
     const [ghostTarget, setGhostTarget] = useState<(typeof ghostSessions)[number] | null>(null);
     // Сессия, которую привязать к брони после «Снять кабинет» (вместо новой сессии).
-    const ghostLinkRef = useRef<{ sessionId: string; clientId: string } | null>(null);
+    // time — время самой встречи (по Тбилиси): серия кабинета под неё — только
+    // если бронь начинается ровно тогда же (сервер привязывает встречи по точному времени).
+    const ghostLinkRef = useRef<{ sessionId: string; clientId: string; time: string } | null>(null);
 
     // Row cells. Tbilisi-aware now() — without it admins on UK VPN saw
     // wrong "is past" boundary (slots already over by Tbilisi-clock still
@@ -1633,7 +1656,7 @@ export function CrmChessboardView({ initialDate }: { initialDate?: Date } = {}) 
     };
     const bookCabinetForGhost = (resId: string) => {
         if (!ghostTarget) return;
-        ghostLinkRef.current = { sessionId: ghostTarget.session.id, clientId: ghostTarget.session.clientId };
+        ghostLinkRef.current = { sessionId: ghostTarget.session.id, clientId: ghostTarget.session.clientId, time: ghostTarget.time };
         const t = ghostAligned(ghostTarget.time);
         const dur = Math.max(30, Math.ceil((timeToMin(ghostTarget.time) - timeToMin(t) + ghostTarget.duration) / 30) * 30);
         setGhostTarget(null);
@@ -1853,6 +1876,7 @@ export function CrmChessboardView({ initialDate }: { initialDate?: Date } = {}) 
                         slot={bookSlot}
                         crmClients={clients}
                         presetClientId={ghostLinkRef.current?.clientId}
+                        presetSessionTime={ghostLinkRef.current?.time}
                         // Cancel at any point in the queue → drop remaining
                         // chunks. The user has the chips & can re-trigger
                         // "Забронировать" if they want to retry.
@@ -2275,6 +2299,7 @@ export function CrmChessboardView({ initialDate }: { initialDate?: Date } = {}) 
                     slot={bookSlot}
                     crmClients={clients.filter(c => c.isActive)}
                     presetClientId={ghostLinkRef.current?.clientId}
+                    presetSessionTime={ghostLinkRef.current?.time}
                     onClose={() => {
                         // Cancel mid-queue → drop remaining chunks; keep
                         // the chips so the user can retry without

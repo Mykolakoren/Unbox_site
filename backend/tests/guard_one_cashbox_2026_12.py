@@ -80,7 +80,11 @@ def test_b_server_moves_new_operation_to_unbox99():
     assert cash_branch_for_new("Unbox One", datetime(2026, 12, 3, 8, 0)) == "UNBOX 99"
     assert cash_branch_for_new("Unbox Uni", datetime(2026, 11, 30, 21, 0)) == "UNBOX 99", "01.12 01:00 по Тбилиси — уже декабрь"
     assert cash_branch_for_new("Unbox Uni", datetime(2026, 11, 30, 19, 0)) == "Unbox Uni", "30.11 23:00 по Тбилиси — ещё ноябрь"
-    assert cash_branch_for_new(None, datetime(2026, 12, 3)) is None, "операция без кассы (общие расходы) осталась без кассы"
+    # 03.12: касса одна — операция «без кассы» с 01.12 тоже ложится в UNBOX 99
+    # (курьер 8 ₾ выпал из остатка); до 01.12 — как было.
+    assert cash_branch_for_new(None, datetime(2026, 12, 3)) == "UNBOX 99", "операция без кассы выпала из остатка UNBOX 99"
+    assert cash_branch_for_new("", datetime(2026, 12, 3)) == "UNBOX 99"
+    assert cash_branch_for_new(None, datetime(2026, 11, 20)) is None, "старые операции без кассы не трогаем"
     assert cash_branch_for_new("Neo School", datetime(2026, 12, 3)) == "Neo School"
     src = _read("backend/app/api/v1/cashbox/transactions.py")
     create = src[src.index("def create_transaction("):]

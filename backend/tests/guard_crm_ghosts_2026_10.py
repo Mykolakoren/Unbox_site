@@ -30,8 +30,17 @@ def test_book_cabinet_links_existing_session_not_new():
         "закрыли окно брони — привязка сбрасывается, следующая бронь чужую сессию не заберёт"
 
 
-def test_no_series_for_calendar_session():
-    assert "{!presetClientId && <div>" in SRC, "у сессии из календаря нет выбора серии (задвоение первой встречи)"
+def test_series_for_calendar_session_only_on_exact_time():
+    """05.10: у встречи из календаря серии не было (боялись задвоить первую встречу).
+    04.12 (владелец): серия можно — сервер привязывает кабинет к существующей встрече
+    клиента в то же время; но только если бронь начинается ровно во время встречи."""
+    assert "const seriesAllowed = !presetClientId || presetSessionTime === slot.time;" in SRC
+    assert "{seriesAllowed && <div>" in SRC, "выбор серии спрятан за проверкой точного времени"
+    assert "time: ghostTarget.time }" in SRC, "время встречи передаётся в окно брони"
+    assert SRC.count("presetSessionTime={ghostLinkRef.current?.time}") == 2, "оба места окна брони (экран и телефон)"
+    routes = (ROOT / "backend/app/api/v1/bookings/routes.py").read_text(encoding="utf-8")
+    assert "existing.booking_id = str(booking.id)" in routes and "same_day_existing" in routes, \
+        "сервер серии больше не привязывает существующую встречу — серия у встречи из календаря задвоит её"
 
 
 def test_own_booking_without_session_marked():
