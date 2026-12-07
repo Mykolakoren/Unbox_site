@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AlertTriangle, ArrowRight, Briefcase, CalendarClock, Check, CheckSquare, ChevronDown, Gift, MapPin, MessageCircle, Plus, Repeat, ShieldCheck } from 'lucide-react';
 import { SkipSheet } from './SkipSheet';
@@ -14,7 +14,7 @@ import { NotificationsBell } from './NotificationsBell';
 import { adminTasksApi, type AdminTask } from '../../api/adminTasks';
 import { bonusesApi } from '../../api/bonuses';
 import { formatBookingDuration } from '../../utils/bookingHelpers';
-import { getRecurrence, withRecurrence, nextDeadline } from './admin/taskRecurrence';
+import { getRecurrence } from './admin/taskRecurrence';
 import { toast } from 'sonner';
 import type { BookingHistoryItem } from '../../store/types';
 import { canBookCabinets, ADMIN_ROLES } from '../../utils/permissions';
@@ -84,10 +84,13 @@ export function MobileToday() {
     // overdue). The full Kanban lives at /m/admin/tasks — this mini block
     // is meant to surface "что горит" without becoming a long list.
     const [myTasks, setMyTasks] = useState<AdminTask[]>([]);
-    useEffect(() => {
+    const loadMyTasks = useCallback(() => {
         // Задачи — только у сотрудников (клиент получал 403 на каждый заход, 10.10).
         if (!currentUser?.id || !ADMIN_ROLES.includes(currentUser.role || '')) return;
-        adminTasksApi.list({ assigneeId: currentUser.id })
+        // 07.12: «мои» решает сервер — я исполнитель или задача на моей должности.
+        // Раньше фильтр по исполнителю до сервера не доходил (имя параметра было
+        // не то), и сюда попадали срочные задачи всей команды.
+        adminTasksApi.list({ mine: true })
             .then(list => {
                 const horizonMs = Date.now() + 3 * 24 * 3600 * 1000;
                 setMyTasks(list.filter(t => {
@@ -97,7 +100,8 @@ export function MobileToday() {
                 }));
             })
             .catch(() => {});
-    }, [currentUser?.id]);
+    }, [currentUser?.id, currentUser?.role]);
+    useEffect(() => { loadMyTasks(); }, [loadMyTasks]);
 
     const completeTask = async (id: string) => {
         const task = myTasks.find(t => t.id === id);
@@ -105,26 +109,12 @@ export function MobileToday() {
             await adminTasksApi.update(id, { status: 'DONE' });
             setMyTasks(prev => prev.filter(t => t.id !== id));
             toast.success('Готово');
-            // Auto-spawn next iteration for recurring tasks. Same logic as in
-            // /m/admin/tasks — keeps both surfaces consistent.
-            if (task) {
-                const rec = getRecurrence(task);
-                if (rec) {
-                    const prevDl = task.deadline ? new Date(task.deadline) : null;
-                    const created = await adminTasksApi.create({
-                        title: task.title,
-                        description: task.description,
-                        priority: task.priority,
-                        assigneeId: task.assigneeId,
-                        assigneeName: task.assigneeName,
-                        deadline: nextDeadline(prevDl, rec).toISOString(),
-                        labels: withRecurrence(task.labels, rec),
-                    }).catch(() => null);
-                    if (created) {
-                        setMyTasks(prev => [created, ...prev]);
-                        toast.info('Создана следующая регулярная', { duration: 3000 });
-                    }
-                }
+            // 07.12: следующую повторяющуюся задачу заводит сервер (и с телефона,
+            // и с компьютера, и из бота). Перечитываем блок: ежедневная появится
+            // здесь сразу, остальные — когда подойдёт срок.
+            if (task && getRecurrence(task)) {
+                toast.info('Следующая такая задача создана', { duration: 3000 });
+                loadMyTasks();
             }
         } catch { toast.error('Не получилось'); }
     };

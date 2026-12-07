@@ -5,9 +5,9 @@ import type { AdminTask } from '../../../api/adminTasks';
  * `labels[]` array. This avoids a backend schema migration — the existing
  * AdminTask model already carries free-form labels.
  *
- * When a recurring task is marked DONE, the frontend creates the next
- * occurrence with a shifted deadline (see `nextDeadline`). The original
- * task stays "Done" as a record that the iteration was completed.
+ * Когда повторяющуюся задачу закрывают, следующую заводит СЕРВЕР
+ * (services/task_notify.spawn_next) — с сайта, с телефона и из бота одинаково.
+ * Экраны её не создают: иначе задач стало бы две. Закрытая остаётся в «Готово».
  *
  * Periods supported: daily / weekly / biweekly / monthly. Anything else
  * is treated as no-recurrence.
@@ -37,14 +37,4 @@ export function recurrenceLabel(r: Recurrence): string {
         : r === 'weekly' ? 'Еженедельно'
         : r === 'biweekly' ? 'Раз в 2 недели'
         : 'Ежемесячно';
-}
-
-/** Compute the next deadline given the previous one and a period. */
-export function nextDeadline(prev: Date | null, recurrence: Recurrence): Date {
-    const base = prev ? new Date(prev) : new Date();
-    if (recurrence === 'daily') base.setDate(base.getDate() + 1);
-    else if (recurrence === 'weekly') base.setDate(base.getDate() + 7);
-    else if (recurrence === 'biweekly') base.setDate(base.getDate() + 14);
-    else if (recurrence === 'monthly') base.setMonth(base.getMonth() + 1);
-    return base;
 }

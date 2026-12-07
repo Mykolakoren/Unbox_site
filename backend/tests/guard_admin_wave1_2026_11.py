@@ -323,7 +323,10 @@ def test_checklist_card():
 def test_tasks():
     t = _code(MA + "MobileAdminTasks.tsx")
     assert "setTabRaw('team')" in t and "tabTouched" in t, "«Мои» пустые — «Команда» не открывается"
-    assert "byStatus.filter(t => !!t.assigneeId).length" in t, "числа вкладок без учёта фильтра статуса"
+    # 07.12: «Команда» — задачи с исполнителем ИЛИ на должности (hasOwner), «Мои» — с
+    # учётом должности (isMine); числа по-прежнему считаются от byStatus.
+    assert "byStatus.filter(hasOwner).length" in t and "byStatus.filter(isMine).length" in t, \
+        "числа вкладок без учёта фильтра статуса"
     assert "/>срочно" in t, "у срочной задачи нет слова «срочно»"
     assert "const setDeadline = async (day: string | null)" in t and "['custom', 'Дата…']" in t
 

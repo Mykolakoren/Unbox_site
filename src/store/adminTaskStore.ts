@@ -13,9 +13,14 @@ interface AdminTaskState {
     error: string | null;
 
     fetchTasks: () => Promise<void>;
+    /** Обновить список без «скелета» на экране: после закрытия повторяющейся
+     *  задачи сервер заводит следующую, после правки должностей — меняет задачи. */
+    refreshTasks: () => Promise<void>;
     /** Ошибку сервера пробрасывает — экран сам говорит «не получилось»
-     *  и не пишет «Создано» (G8-admin-ops-M1). */
-    addTask: (data: CreateTaskPayload) => Promise<AdminTask>;
+     *  и не пишет «Создано» (G8-admin-ops-M1).
+     *  existed: true — сервер новую не завёл, а вернул уже открытую такую же
+     *  повторяющуюся задачу (её «следующую» он только что создал сам). */
+    addTask: (data: CreateTaskPayload) => Promise<{ task: AdminTask; existed: boolean }>;
     /** Пробрасывает ошибку: окно не закрывается, «Сохранено» не показываем. */
     updateTask: (id: string, updates: UpdateTaskPayload) => Promise<void>;
     /** true — задача удалена на сервере; false — не вышло (тост «Удалено» не показывать). */
@@ -40,10 +45,21 @@ export const useAdminTaskStore = create<AdminTaskState>()((set, get) => ({
         }
     },
 
+    refreshTasks: async () => {
+        try {
+            const tasks = await adminTasksApi.list();
+            set({ tasks });
+        } catch { /* прежний список остаётся на экране */ }
+    },
+
     addTask: async (data) => {
         const task = await adminTasksApi.create(data);
-        set((state) => ({ tasks: [...state.tasks, task] }));
-        return task;
+        const existed = get().tasks.some((t) => t.id === task.id);
+        // Вторую карточку с тем же id не добавляем — обновляем ту, что уже на доске.
+        set((state) => ({
+            tasks: existed ? state.tasks.map((t) => (t.id === task.id ? task : t)) : [...state.tasks, task],
+        }));
+        return { task, existed };
     },
 
     updateTask: async (id, updates) => {
@@ -71,7 +87,12 @@ export const useAdminTaskStore = create<AdminTaskState>()((set, get) => ({
             tasks: state.tasks.map((t) => (t.id === id ? { ...t, status: newStatus } : t)),
         }));
         try {
-            await adminTasksApi.update(id, { status: newStatus });
+            // Сервер мог дописать своё: «взял в работу» — значит, стал исполнителем;
+            // «готово» — отметка, кто и когда закрыл. Берём задачу из его ответа.
+            const updated = await adminTasksApi.update(id, { status: newStatus });
+            set((state) => ({
+                tasks: state.tasks.map((t) => (t.id === id ? updated : t)),
+            }));
         } catch (e) {
             // Возвращаем карточку на место и говорим экрану, что не вышло.
             if (before) {

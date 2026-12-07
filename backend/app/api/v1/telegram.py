@@ -424,7 +424,19 @@ def send_reminders_endpoint(
             session.rollback()
             day_reminders = {"enabled": True, "error": True}
 
+    # 07.12: задачи команды — утренняя сводка каждому и итоги недели в рабочий
+    # чат. Свой try: сбой здесь не мешает напоминаниям о бронях.
+    team_tasks: dict[str, Any] = {"enabled": False}
+    try:
+        from app.services import task_notify
+        team_tasks = task_notify.run_scheduled(session)
+    except Exception:
+        logger.exception("[tg:tasks] scheduled step failed")
+        session.rollback()
+        team_tasks = {"enabled": True, "error": True}
+
     return {
+        "team_tasks": team_tasks,
         "day_reminders": day_reminders,
         "end_reminders": end_reminders,
         "series_admin_alerts": series_admin_alerts,
@@ -770,6 +782,9 @@ def telegram_webhook(
     in_group = tg_archive.is_group_update(update)
 
     message = update.get("message") or update.get("edited_message") or {}
+    # 07.12: исправленное сообщение — не новое. Для задач это важно: правка
+    # «/task …» не должна заводить вторую задачу, правка ответа — второй комментарий.
+    is_edit = not update.get("message")
     chat = message.get("chat") or {}
     chat_id = chat.get("id")
     text = (message.get("text") or "").strip()
@@ -804,8 +819,26 @@ def telegram_webhook(
     except Exception:
         logger.warning("[tg:reject-reason] handler error", exc_info=True)
 
+    # 07.12: ответ на сообщение бота о задаче становится комментарием к ней —
+    # и в личке, и в рабочем чате (поэтому до правила «в группах молчим»).
+    try:
+        from app.services import task_bot
+        if not is_edit and task_bot.handle_reply(session, message):
+            return {"ok": True}
+    except Exception:
+        logger.warning("[tg:tasks] reply handler error", exc_info=True)
+        session.rollback()
+
     # Normalise — strip "/foo@BotName" suffix that Telegram adds in groups
     first_word = text.split()[0].split("@")[0].lower() if text.startswith("/") else ""
+
+    # 07.12: /task и /tasks — задачи команды. До поиска человека по chat_id:
+    # в рабочем чате chat_id — это группа, автора берём из message.from.
+    if first_word in ("/task", "/todo", "/задача", "/tasks", "/задачи"):
+        if is_edit:
+            return {"ok": True}
+        from app.services import task_bot
+        return task_bot.handle_command(session, message, first_word)
 
     # 09.10: в группах бот на обычный текст НЕ отвечает (с выключенным режимом
     # приватности он видит каждое сообщение — иначе ответил бы на каждое
@@ -1253,6 +1286,13 @@ def _handle_help(chat_id: int, user: Optional[User]) -> dict:
             "/balance — баланс и подписка\n"
             "/locations — где мы находимся\n"
         )
+        from app.core.permissions import ADMIN_ROLES as _ADMIN_ROLES
+        if user.role in _ADMIN_ROLES:
+            body += (
+                "\nЗадачи команды:\n"
+                "/tasks — мои задачи\n"
+                "/task Что сделать — завести задачу («срочно», «до пятницы» пойму из текста)\n"
+            )
     else:
         body += "Чтобы получать уведомления и пользоваться командами, подключитесь в профиле: https://unbox.com.ge/profile"
     _send(chat_id, body, parse_mode="HTML")
@@ -1355,6 +1395,12 @@ def _handle_callback(session: Session, callback: dict) -> dict:
     if data[:3] in ("wa:", "wr:", "wx:"):
         return _handle_welcome_callback(session, callback_id, chat_id, message_id, from_user_id, data,
                                         message.get("text") or "")
+
+    # 07.12: задачи команды — «Взять в работу / Готово / кому назначить». Живут и
+    # в личке, и в рабочем чате, поэтому человека определяем по тому, кто нажал.
+    if data.startswith("tk:"):
+        from app.services import task_bot
+        return task_bot.handle_callback(session, callback)
 
     # Require bound user for all booking callbacks
     user = session.exec(

@@ -40,6 +40,7 @@ BEFORE = date(2026, 11, 25)
 # (services/staff_scope.py), сторож считает нерешённым и падает.
 CLOSED = {
     "/admin/tasks/", "/admin/tasks/{task_id}", "/admin/tasks/{task_id}/comments",
+    "/admin/tasks/positions",   # 07.12: должности — часть задач, они закрыты
     "/analytics/history", "/analytics/owner",
     "/balance-allocation/paid-today", "/balance-allocation/paid-via", "/balance-allocation/summary",
     "/bonuses/", "/bonuses/pending-count",

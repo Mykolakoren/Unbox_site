@@ -52,6 +52,15 @@ class Settings(BaseSettings):
     TELEGRAM_ARCHIVE_DIR: str = "/var/lib/unbox/tg_archive"
     # 09.10: счёт за прошлую неделю в ленту админов (scripts/weekly_invoices.py) — почты через запятую.
     WEEKLY_INVOICE_EMAILS: Optional[str] = None
+    # 07.12: задачи команды в Telegram (services/task_notify.py). Общие сообщения —
+    # новая срочная задача, задача без исполнителя, «сделано», сводка недели —
+    # идут в рабочий чат команды («UNBOX admin»), а не в ленту бота. Если id не
+    # задан, берётся первый чат из TELEGRAM_ARCHIVE_CHAT_IDS (это тот же рабочий
+    # чат); в ленту бота задачи не пишутся никогда.
+    TELEGRAM_TASKS_CHAT_ID: Optional[str] = None
+    # Выключатель на случай, если бот начнёт мешать: false — задачи работают
+    # как раньше, бот о них молчит (кнопки и команды тоже выключаются).
+    TASKS_BOT_ENABLED: bool = True
     # Owner-only chat (Микола). Daily summary posts here instead of the
     # busy admin group so the founder gets the once-a-day money/hours
     # roll-up without the per-event noise. If unset, daily summary

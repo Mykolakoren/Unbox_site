@@ -90,7 +90,7 @@ export function NotificationBell({ variant = 'dark' }: NotificationBellProps = {
                     title: new Date(t.deadline!).getTime() < now ? 'Задача просрочена' : 'Дедлайн приближается',
                     description: t.title,
                     icon: 'ListTodo',
-                    link: '/admin/tasks',
+                    link: `/admin/tasks?task=${t.id}`,
                     recipientId: '',
                     isRead: false,
                     createdAt: t.deadline!,

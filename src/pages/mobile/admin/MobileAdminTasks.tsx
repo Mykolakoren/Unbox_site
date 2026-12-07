@@ -1,10 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Plus, Search, AlertTriangle, Clock, User as UserIcon, ChevronDown, Circle, CircleDot, CircleCheck, Repeat, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { Plus, Search, AlertTriangle, Clock, User as UserIcon, ChevronDown, Circle, CircleDot, CircleCheck, Repeat, Trash2, Briefcase, Send, X } from 'lucide-react';
 import { toast } from 'sonner';
-import { adminTasksApi, type AdminTask } from '../../../api/adminTasks';
+import { adminTasksApi, type AdminTask, type AdminTaskComment, type StaffPosition } from '../../../api/adminTasks';
 import { useUserStore } from '../../../store/userStore';
+import type { User } from '../../../store/types';
+import { isViewOnlyStaff } from '../../../utils/permissions';
 import { SwipeRow } from '../SwipeRow';
-import { getRecurrence, withRecurrence, recurrenceLabel, nextDeadline, type Recurrence } from './taskRecurrence';
+import { getRecurrence, withRecurrence, recurrenceLabel, type Recurrence } from './taskRecurrence';
 import { Sheet } from '../../../components/ui/Sheet';
 import { Button } from '../../../components/ui/Button';
 import { Chip, Segmented } from '../../../components/ui/Chip';
@@ -17,14 +20,16 @@ import { COLOR, STATUS, Z } from '../../../design/tokens';
 import { formatDateLabel, formatDayMonth, formatTime } from '../../../utils/format';
 import { MobilePageHeader } from '../../../components/ui/PageHeader';
 
-type FilterTab = 'mine' | 'team' | 'overdue' | 'all';
+type FilterTab = 'mine' | 'team' | 'free' | 'overdue' | 'all';
 type StatusFilter = 'open' | 'all' | 'done';
 type TaskStatus = AdminTask['status'];
 type TaskPriority = AdminTask['priority'];
 
 const ADMIN_ROLES = new Set(['owner', 'senior_admin', 'admin']);
-const isAssignableUser = (u: { role?: string; isAdmin?: boolean }) =>
-    !!(u.isAdmin || (u.role && ADMIN_ROLES.has(u.role)));
+/** Кому можно ставить задачи: действующие сотрудники. Администратор «только
+ *  просмотр» задач не видит (решение 01.12) — в списках его нет. */
+const isAssignableUser = (u: Pick<User, 'role' | 'isAdmin' | 'viewOnlyFrom'>) =>
+    !!(u.isAdmin || (u.role && ADMIN_ROLES.has(u.role))) && !isViewOnlyStaff(u);
 
 /** Роль по-русски — в выборе исполнителя был сырой код («senior_admin»). */
 const ROLE_LABEL: Record<string, string> = {
@@ -60,6 +65,8 @@ const RECURRENCE_OPTIONS: Array<[Recurrence | null, string]> = [
  * Scopes:
  *   - "Мои"          — current user is assignee
  *   - "Команда"      — anything assigned to *anyone* (admin overview)
+ *   - "Свободные"    — ни исполнителя, ни должности: бот спросил в рабочем
+ *                      чате «кто возьмёт?» (вкладка видна, пока такие есть)
  *   - "Просроченные" — has deadline + open + deadline < now
  *   - "Все"          — no filter (admin sees everything)
  *
@@ -85,11 +92,41 @@ export function MobileAdminTasks() {
     const [query, setQuery] = useState('');
     const [openTask, setOpenTask] = useState<AdminTask | null>(null);
     const [creating, setCreating] = useState(false);
+    // 07.12: должности — ответственным у задачи может быть не человек, а должность.
+    const [positions, setPositions] = useState<StaffPosition[]>([]);
+    const [searchParams, setSearchParams] = useSearchParams();
 
     useEffect(() => {
         if (!users || users.length === 0) fetchUsers().catch(() => {});
+        adminTasksApi.listPositions().then(setPositions).catch(() => {});
         reload();
     }, []);
+
+    const myPositionIds = useMemo(
+        () => new Set(positions.filter(p => !!currentUser?.id && p.holderIds.includes(currentUser.id)).map(p => p.id)),
+        [positions, currentUser?.id],
+    );
+    /** «Моя»: я исполнитель — или задача на моей должности и её ещё никто не взял. */
+    const isMine = useCallback(
+        (t: AdminTask) => t.assigneeId
+            ? t.assigneeId === currentUser?.id
+            : (!!t.positionId && myPositionIds.has(t.positionId)),
+        [currentUser?.id, myPositionIds],
+    );
+    const hasOwner = (t: AdminTask) => !!t.assigneeId || !!t.positionId;
+
+    // Кнопка «Открыть на сайте» в боте ведёт на ?task=<id> — открываем эту задачу.
+    useEffect(() => {
+        const id = searchParams.get('task');
+        // Список не загрузился — ссылку не теряем: после «Повторить» задача откроется.
+        if (!id || loading || failed) return;
+        const found = tasks.find(t => t.id === id);
+        if (found) setOpenTask(found);
+        else toast.info('Этой задачи уже нет — возможно, её удалили');
+        const next = new URLSearchParams(searchParams);
+        next.delete('task');
+        setSearchParams(next, { replace: true });
+    }, [loading, failed, tasks, searchParams]);
 
     async function reload() {
         setLoading(true);
@@ -112,12 +149,14 @@ export function MobileAdminTasks() {
 
     const overdueCount = useMemo(() => tasks.filter(isOverdue).length, [tasks]);
     const myCount = useMemo(
-        () => tasks.filter(t => t.assigneeId === currentUser?.id && t.status !== 'DONE').length,
-        [tasks, currentUser?.id],
+        () => tasks.filter(t => isMine(t) && t.status !== 'DONE').length,
+        [tasks, isMine],
     );
     useEffect(() => {
         if (loading || tabTouched.current || tab !== 'mine') return;
-        if (myCount === 0 && tasks.some(t => !!t.assigneeId && t.status !== 'DONE')) setTabRaw('team');
+        if (myCount > 0) return;
+        if (tasks.some(t => hasOwner(t) && t.status !== 'DONE')) setTabRaw('team');
+        else if (tasks.some(t => !hasOwner(t) && t.status !== 'DONE')) setTabRaw('free');
     }, [loading, myCount, tasks, tab]);
     // Числа на вкладках — с учётом «Открытые / Все / Сделано» (раньше «Команда · 7»
     // считала и выполненные, а в списке было 5 открытых).
@@ -129,8 +168,9 @@ export function MobileAdminTasks() {
         let list = tasks;
 
         // Scope filter
-        if (tab === 'mine') list = list.filter(t => t.assigneeId === currentUser?.id);
-        else if (tab === 'team') list = list.filter(t => !!t.assigneeId);
+        if (tab === 'mine') list = list.filter(isMine);
+        else if (tab === 'team') list = list.filter(hasOwner);
+        else if (tab === 'free') list = list.filter(t => !hasOwner(t));
         else if (tab === 'overdue') list = list.filter(isOverdue);
         // 'all' — no scope filter
 
@@ -144,12 +184,16 @@ export function MobileAdminTasks() {
             t.title?.toLowerCase().includes(q)
             || t.description?.toLowerCase().includes(q)
             || t.assigneeName?.toLowerCase().includes(q)
+            || t.positionName?.toLowerCase().includes(q)
+            || (t.number != null && `№${t.number}`.includes(q))
         );
 
-        // Sort: overdue first, then by deadline asc, then by sort_order, then by created_at desc.
+        // Порядок как на компьютере: просроченное, потом срочное, дальше по сроку.
+        const rank = (t: AdminTask) => t.status === 'DONE' ? 4
+            : isOverdue(t) ? 0 : t.priority === 'HIGH' ? 1 : t.priority === 'MEDIUM' ? 2 : 3;
         return [...list].sort((a, b) => {
-            const ao = isOverdue(a) ? 0 : 1;
-            const bo = isOverdue(b) ? 0 : 1;
+            const ao = rank(a);
+            const bo = rank(b);
             if (ao !== bo) return ao - bo;
             const ad = a.deadline ? new Date(a.deadline).getTime() : Infinity;
             const bd = b.deadline ? new Date(b.deadline).getTime() : Infinity;
@@ -157,7 +201,7 @@ export function MobileAdminTasks() {
             if (a.sortOrder !== b.sortOrder) return (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
             return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
         });
-    }, [tasks, tab, statusFilter, query, currentUser?.id]);
+    }, [tasks, tab, statusFilter, query, isMine]);
 
     /** Cycle through statuses: TODO → IN_PROGRESS → DONE → TODO.
      *  When a recurring task transitions into DONE, spawn the next iteration
@@ -168,7 +212,7 @@ export function MobileAdminTasks() {
             const updated = await adminTasksApi.update(t.id, { status: next });
             setTasks(prev => prev.map(x => x.id === t.id ? updated : x));
             if (next === 'DONE') {
-                await maybeSpawnRecurring(t);
+                await afterRecurringDone(t);
             }
             toast.success(
                 next === 'DONE' ? 'Задача выполнена'
@@ -180,39 +224,30 @@ export function MobileAdminTasks() {
         }
     }
 
-    async function maybeSpawnRecurring(t: AdminTask) {
-        const rec = getRecurrence(t);
-        if (!rec) return;
-        const prevDeadline = t.deadline ? new Date(t.deadline) : null;
-        const nextDl = nextDeadline(prevDeadline, rec);
+    /** 07.12: следующую повторяющуюся задачу заводит сервер (и с телефона, и с
+     *  компьютера, и из бота) — здесь только подтягиваем её в список. Раньше её
+     *  заводил сам телефон, и с компьютера повтор обрывался. */
+    async function afterRecurringDone(t: AdminTask) {
+        if (!getRecurrence(t)) return;
         try {
-            const created = await adminTasksApi.create({
-                title: t.title,
-                description: t.description,
-                priority: t.priority,
-                assigneeId: t.assigneeId,
-                assigneeName: t.assigneeName,
-                deadline: nextDl.toISOString(),
-                labels: withRecurrence(t.labels, rec),
-            });
-            setTasks(prev => [created, ...prev]);
-            toast.info(`Создали следующую: «${created.title}» до ${formatDayMonth(nextDl)}`, { duration: 3500 });
-        } catch {
-            toast.error('Не удалось создать следующую регулярную задачу');
-        }
+            setTasks(await adminTasksApi.list());
+            toast.info('Следующая такая задача уже в списке', { duration: 3500 });
+        } catch { /* список обновится при следующем открытии */ }
     }
 
     const emptyTitle = query
         ? 'Ничего не нашлось'
         : tab === 'mine' ? 'У вас нет открытых задач'
         : tab === 'overdue' ? 'Просроченных задач нет'
+        : tab === 'free' ? 'Свободных задач нет'
         : 'Задач пока нет';
     const emptyHint = query
         ? 'Попробуйте другой запрос.'
         : tab === 'overdue' ? undefined
         : 'Создайте задачу кнопкой «Новая задача».';
 
-    const teamOpenCount = byStatus.filter(t => !!t.assigneeId).length;
+    const teamOpenCount = byStatus.filter(hasOwner).length;
+    const freeCount = byStatus.filter(t => !hasOwner(t)).length;
     return (
         <>
             <div style={{ paddingBottom: 'calc(24px + env(safe-area-inset-bottom, 0px))', display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -271,11 +306,12 @@ export function MobileAdminTasks() {
                 <div style={{ padding: '0 16px' }}>
                     <div role="group" aria-label="Чьи задачи" className="ui-chip-row ui-chip-row--scroll" style={{ paddingBottom: 4 }}>
                         {([
-                            ['mine', 'Мои', byStatus.filter(t => t.assigneeId === currentUser?.id).length],
-                            ['team', 'Команда', byStatus.filter(t => !!t.assigneeId).length],
+                            ['mine', 'Мои', byStatus.filter(isMine).length],
+                            ['team', 'Команда', byStatus.filter(hasOwner).length],
+                            ['free', 'Свободные', freeCount],
                             ['overdue', 'Просроченные', byStatus.filter(isOverdue).length],
                             ['all', 'Все', byStatus.length],
-                        ] as Array<[FilterTab, string, number]>).map(([id, label, count]) => {
+                        ] as Array<[FilterTab, string, number]>).filter(([id, , count]) => id !== 'free' || count > 0 || tab === 'free').map(([id, label, count]) => {
                             const active = tab === id;
                             const urgent = id === 'overdue' && count > 0 && !active;
                             return (
@@ -329,7 +365,9 @@ export function MobileAdminTasks() {
                             hint={emptyHint}
                             secondaryAction={!query && tab === 'mine' && teamOpenCount > 0
                                 ? { label: `Показать задачи команды · ${teamOpenCount}`, onClick: () => setTab('team') }
-                                : undefined}
+                                : !query && tab === 'mine' && freeCount > 0
+                                    ? { label: `Показать свободные задачи · ${freeCount}`, onClick: () => setTab('free') }
+                                    : undefined}
                         />
                     </div>
                 )}
@@ -351,7 +389,7 @@ export function MobileAdminTasks() {
                                             .then(async updated => {
                                                 setTasks(prev => prev.map(x => x.id === t.id ? updated : x));
                                                 toast.success('Задача выполнена');
-                                                await maybeSpawnRecurring(t);
+                                                await afterRecurringDone(t);
                                             })
                                             .catch(() => toast.error('Не удалось закрыть задачу. Попробуйте ещё раз'));
                                     }
@@ -384,14 +422,22 @@ export function MobileAdminTasks() {
                         setOpenTask(updated);
                     }}
                     onDelete={id => setTasks(prev => prev.filter(x => x.id !== id))}
+                    positions={positions}
+                    onRecurringDone={afterRecurringDone}
                 />
             )}
 
             {creating && (
                 <CreateTaskSheet
+                    positions={positions}
                     onClose={() => setCreating(false)}
                     onCreated={t => {
-                        setTasks(prev => [t, ...prev]);
+                        // Сервер мог вернуть уже открытую такую же повторяющуюся задачу
+                        // (её «следующую» он только что завёл сам) — вторую строку не добавляем.
+                        const existed = tasks.some(x => x.id === t.id);
+                        setTasks(prev => existed ? prev.map(x => x.id === t.id ? t : x) : [t, ...prev]);
+                        if (existed) toast.info(`Такая повторяющаяся задача уже открыта${t.number != null ? ` (№${t.number})` : ''} — вторую не заводили`);
+                        else toast.success('Задача создана');
                         setCreating(false);
                     }}
                 />
@@ -463,6 +509,12 @@ function TaskRow({ task: t, assigneeName, onTap, onAdvanceStatus }: {
             </div>
             {/* Meta row */}
             <div style={{ display: 'flex', gap: 10, fontSize: 14, color: 'var(--color-ink-60)', marginTop: 8, flexWrap: 'wrap' }}>
+                {t.number != null && <span className="num-inline">№{t.number}</span>}
+                {t.positionName && (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <Briefcase size={12} aria-hidden="true" /> {t.positionName}
+                    </span>
+                )}
                 {assigneeName && (
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                         <UserIcon size={12} aria-hidden="true" /> {assigneeName}
@@ -500,23 +552,64 @@ function TaskRow({ task: t, assigneeName, onTap, onAdvanceStatus }: {
 }
 
 /** Bottom-sheet showing the full task with edit + delete. */
-function TaskDetailSheet({ task, assigneeName, onClose, onChange, onDelete }: {
+function TaskDetailSheet({ task, assigneeName, onClose, onChange, onDelete, positions, onRecurringDone }: {
     task: AdminTask;
     assigneeName?: string;
     onClose: () => void;
     onChange: (t: AdminTask) => void;
     onDelete: (id: string) => void;
+    positions: StaffPosition[];
+    onRecurringDone: (t: AdminTask) => void;
 }) {
     const { users } = useUserStore();
     const [busy, setBusy] = useState(false);
     const [pickAssignee, setPickAssignee] = useState(false);
+    const [pickPosition, setPickPosition] = useState(false);
+    const [pickParticipant, setPickParticipant] = useState(false);
     const { confirm } = useConfirmDialog();
+
+    // 07.12: комментарии — и на телефоне. Сюда же попадают ответы на сообщения
+    // бота о задаче, поэтому без этого блока переписка была видна только в Telegram.
+    const [comments, setComments] = useState<AdminTaskComment[] | null>(null);
+    const [commentsFailed, setCommentsFailed] = useState(false);
+    const [commentsTry, setCommentsTry] = useState(0);
+    const [newComment, setNewComment] = useState('');
+    const [sending, setSending] = useState(false);
+    useEffect(() => {
+        let alive = true;
+        setCommentsFailed(false);
+        adminTasksApi.listComments(task.id)
+            .then(list => { if (alive) setComments(list); })
+            // Сбой загрузки — не «комментариев пока нет»: показываем ошибку и «Повторить».
+            .catch(() => { if (alive) setCommentsFailed(true); });
+        return () => { alive = false; };
+    }, [task.id, commentsTry]);
+    const sendComment = async () => {
+        const text = newComment.trim();
+        if (!text || sending) return;
+        setSending(true);
+        try {
+            const created = await adminTasksApi.addComment(task.id, text);
+            setComments(prev => [created, ...(prev || [])]);
+            setNewComment('');
+        } catch { toast.error('Не удалось отправить комментарий. Попробуйте ещё раз'); } finally { setSending(false); }
+    };
+
+    const assignable = useMemo(
+        () => (users || []).filter(isAssignableUser).sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ru')),
+        [users],
+    );
+    const holderNames = (p: StaffPosition) => p.holderIds
+        .map(id => (users || []).find(u => u.id === id)?.name)
+        .filter(Boolean)
+        .join(', ');
 
     const setStatus = async (status: TaskStatus) => {
         setBusy(true);
         try {
             const updated = await adminTasksApi.update(task.id, { status });
             onChange(updated);
+            if (status === 'DONE' && task.status !== 'DONE') onRecurringDone(task);
         } catch { toast.error('Не удалось сменить статус. Попробуйте ещё раз'); } finally { setBusy(false); }
     };
     const setPriority = async (priority: TaskPriority) => {
@@ -529,10 +622,27 @@ function TaskDetailSheet({ task, assigneeName, onClose, onChange, onDelete }: {
     const setAssignee = async (uid: string | null, name: string | null) => {
         setBusy(true);
         try {
-            const updated = await adminTasksApi.update(task.id, { assigneeId: uid ?? undefined, assigneeName: name ?? undefined });
+            // null — снять исполнителя (раньше «Не назначен» до сервера не доходил).
+            const updated = await adminTasksApi.update(task.id, { assigneeId: uid, assigneeName: name });
             onChange(updated);
             setPickAssignee(false);
         } catch { toast.error('Не удалось назначить исполнителя. Попробуйте ещё раз'); } finally { setBusy(false); }
+    };
+    const setPosition = async (positionId: string | null) => {
+        setBusy(true);
+        try {
+            const updated = await adminTasksApi.update(task.id, { positionId });
+            onChange(updated);
+            setPickPosition(false);
+        } catch { toast.error('Не удалось поменять должность. Попробуйте ещё раз'); } finally { setBusy(false); }
+    };
+    const setParticipants = async (next: { id: string; name: string }[]) => {
+        setBusy(true);
+        try {
+            const updated = await adminTasksApi.update(task.id, { participants: next });
+            onChange(updated);
+            setPickParticipant(false);
+        } catch { toast.error('Не удалось поменять участников. Попробуйте ещё раз'); } finally { setBusy(false); }
     };
     const setRecurrenceVal = async (rec: Recurrence | null) => {
         setBusy(true);
@@ -582,10 +692,7 @@ function TaskDetailSheet({ task, assigneeName, onClose, onChange, onDelete }: {
                     >
                         Не назначен
                     </button>
-                    {(users || [])
-                        .filter(isAssignableUser)
-                        .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ru'))
-                        .map(u => (
+                    {assignable.map(u => (
                             <button
                                 key={u.id}
                                 onClick={() => setAssignee(u.id, u.name || u.email)}
@@ -602,9 +709,74 @@ function TaskDetailSheet({ task, assigneeName, onClose, onChange, onDelete }: {
         );
     }
 
+    if (pickPosition) {
+        return (
+            <Sheet open onClose={() => setPickPosition(false)} title="Должность">
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <button
+                        onClick={() => setPosition(null)}
+                        disabled={busy}
+                        aria-pressed={!task.positionId}
+                        style={pickerListItem(!task.positionId)}
+                    >
+                        Без должности
+                    </button>
+                    {positions.map(p => (
+                        <button
+                            key={p.id}
+                            onClick={() => setPosition(p.id)}
+                            disabled={busy}
+                            aria-pressed={task.positionId === p.id}
+                            style={pickerListItem(task.positionId === p.id)}
+                        >
+                            <span>{p.title}</span>
+                            <span style={{ fontSize: 12, fontWeight: 400 }}>{holderNames(p) || 'пока никого'}</span>
+                        </button>
+                    ))}
+                </div>
+                {positions.length === 0 && (
+                    <div style={{ fontSize: 14, color: 'var(--color-ink-60)', marginTop: 12, lineHeight: 1.45 }}>
+                        Должностей пока нет. Их заводит владелец или старший администратор на компьютере:
+                        «Задачи» → «Должности».
+                    </div>
+                )}
+            </Sheet>
+        );
+    }
+
+    if (pickParticipant) {
+        const taken = new Set((task.participants || []).map(x => x.id));
+        const free = assignable.filter(u => !taken.has(u.id));
+        return (
+            <Sheet open onClose={() => setPickParticipant(false)} title="Добавить участника">
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    {free.map(u => (
+                        <button
+                            key={u.id}
+                            onClick={() => setParticipants([...(task.participants || []), { id: u.id, name: u.name || u.email }])}
+                            disabled={busy}
+                            style={pickerListItem(false)}
+                        >
+                            <span>{u.name || u.email}</span>
+                            {u.role && <span style={{ fontSize: 12, fontWeight: 400 }}>{ROLE_LABEL[u.role] ?? 'Другая роль'}</span>}
+                        </button>
+                    ))}
+                </div>
+                {free.length === 0 && (
+                    <div style={{ fontSize: 14, color: 'var(--color-ink-60)' }}>Все сотрудники уже в задаче.</div>
+                )}
+            </Sheet>
+        );
+    }
+
     return (
         <Sheet open onClose={onClose} title={task.title}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                {task.number != null && (
+                    <div className="num-inline" style={{ fontSize: 12, color: 'var(--color-ink-60)', marginBottom: -8 }}>
+                        Задача №{task.number}
+                    </div>
+                )}
                 {task.description && (
                     <div style={{ fontSize: 14, color: 'var(--color-ink-80)', whiteSpace: 'pre-wrap', lineHeight: 1.45 }}>
                         {task.description}
@@ -633,30 +805,57 @@ function TaskDetailSheet({ task, assigneeName, onClose, onChange, onDelete }: {
                     />
                 </div>
 
+                {/* Должность: задачу получают все, кто её сейчас занимает. */}
+                <div>
+                    <div style={fieldLabel}>Должность</div>
+                    <button onClick={() => setPickPosition(true)} aria-label={`Должность: ${task.positionName || 'без должности'}. Изменить`} style={pickerButton}>
+                        <span>{task.positionName || 'Без должности'}</span>
+                        <ChevronDown size={16} color={COLOR.ink60} aria-hidden="true" />
+                    </button>
+                    {task.positionName && (
+                        <div style={{ fontSize: 12, color: 'var(--color-ink-60)', marginTop: 6, lineHeight: 1.4 }}>
+                            {task.assigneeId
+                                ? `Задачу ведёт ${assigneeName || 'исполнитель'}. Снимете исполнителя — она вернётся всем, кто на этой должности.`
+                                : 'Задачу видят все, кто сейчас на этой должности. Кто возьмёт её в работу — станет исполнителем.'}
+                        </div>
+                    )}
+                </div>
+
                 {/* Assignee */}
                 <div>
                     <div style={fieldLabel}>Исполнитель</div>
-                    <button
-                        onClick={() => setPickAssignee(true)}
-                        style={{
-                            width: '100%',
-                            minHeight: 44,
-                            background: 'var(--color-card)',
-                            border: '1px solid var(--color-ink-20)',
-                            borderRadius: 8,
-                            padding: '10px 12px',
-                            fontSize: 16,
-                            fontFamily: 'inherit',
-                            color: 'var(--color-ink)',
-                            cursor: 'pointer',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                        }}
-                    >
-                        <span>{assigneeName || 'Не назначен'}</span>
+                    <button onClick={() => setPickAssignee(true)} aria-label={`Исполнитель: ${assigneeName || 'не назначен'}. Изменить`} style={pickerButton}>
+                        <span>{assigneeName || (task.positionName ? 'Пока никто не взял' : 'Не назначен')}</span>
                         <ChevronDown size={16} color={COLOR.ink60} aria-hidden="true" />
                     </button>
+                </div>
+
+                {/* Участники: им бот пишет о ходе задачи. */}
+                <div>
+                    <div style={fieldLabel}>Участники</div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        {(task.participants || []).map(person => (
+                            <div key={person.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, minHeight: 44 }}>
+                                <span style={{ fontSize: 16 }}>{person.name}</span>
+                                <Button
+                                    variant="quiet"
+                                    size="sm"
+                                    disabled={busy}
+                                    icon={<X size={16} aria-hidden="true" />}
+                                    aria-label={`Убрать участника ${person.name}`}
+                                    onClick={() => setParticipants((task.participants || []).filter(x => x.id !== person.id))}
+                                >
+                                    Убрать
+                                </Button>
+                            </div>
+                        ))}
+                    </div>
+                    <Button variant="secondary" size="touch" disabled={busy} icon={<Plus size={16} aria-hidden="true" />} onClick={() => setPickParticipant(true)}>
+                        Добавить участника
+                    </Button>
+                    <div style={{ fontSize: 12, color: 'var(--color-ink-60)', marginTop: 6, lineHeight: 1.4 }}>
+                        Участникам бот пишет о ходе задачи: взяли в работу, закрыли, оставили комментарий.
+                    </div>
                 </div>
 
                 {/* Recurrence */}
@@ -676,7 +875,7 @@ function TaskDetailSheet({ task, assigneeName, onClose, onChange, onDelete }: {
                     </div>
                     {currentRecurrence && (
                         <div style={{ fontSize: 12, color: 'var(--color-ink-60)', marginTop: 6 }}>
-                            Когда отметите задачу сделанной, следующая создастся сама — с тем же исполнителем и сдвинутым сроком.
+                            Когда отметите задачу сделанной, следующая создастся сама — с тем же ответственным и сдвинутым сроком.
                         </div>
                     )}
                 </div>
@@ -709,6 +908,7 @@ function TaskDetailSheet({ task, assigneeName, onClose, onChange, onDelete }: {
 
                 <div style={{ fontSize: 12, color: 'var(--color-ink-60)' }}>
                     Создал: {task.createdByName} · {formatDayMonth(new Date(task.createdAt))}, {formatTime(new Date(task.createdAt))}
+                    {task.status === 'DONE' && task.completedByName && <><br />Закрыл(а): {task.completedByName}</>}
                 </div>
 
                 {/* Delete */}
@@ -722,8 +922,51 @@ function TaskDetailSheet({ task, assigneeName, onClose, onChange, onDelete }: {
                     Удалить задачу
                 </Button>
 
-                <div style={{ fontSize: 12, color: 'var(--color-ink-60)', borderTop: '1px solid var(--color-ink-08)', paddingTop: 10 }}>
-                    Комментарии, чек-листы и файлы удобнее вести на компьютере.
+                {/* Комментарии */}
+                <div style={{ borderTop: '1px solid var(--color-ink-08)', paddingTop: 12 }}>
+                    <div style={fieldLabel}>Комментарии</div>
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end' }}>
+                        <TextArea
+                            value={newComment}
+                            onChange={e => setNewComment(e.target.value)}
+                            aria-label="Комментарий"
+                            placeholder="Написать комментарий"
+                            rows={2}
+                            style={{ flex: 1 }}
+                        />
+                        <Button
+                            size="touch"
+                            loading={sending}
+                            disabled={!newComment.trim()}
+                            icon={<Send size={16} aria-hidden="true" />}
+                            aria-label="Отправить комментарий"
+                            onClick={sendComment}
+                        />
+                    </div>
+                    <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                        {commentsFailed && (
+                            <ErrorBar message="Не удалось загрузить комментарии" onRetry={() => setCommentsTry(n => n + 1)} />
+                        )}
+                        {comments === null && !commentsFailed && <SkeletonList count={2} label="Загружаем комментарии" cardHeight={48} />}
+                        {comments !== null && !commentsFailed && comments.length === 0 && (
+                            <div style={{ fontSize: 14, color: 'var(--color-ink-60)', lineHeight: 1.45 }}>
+                                Комментариев пока нет. Ответ на сообщение бота о задаче тоже появится здесь.
+                            </div>
+                        )}
+                        {(comments || []).map(c => (
+                            <div key={c.id} style={{ background: 'var(--color-sunken)', borderRadius: 8, padding: '8px 12px' }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 12, color: 'var(--color-ink-60)' }}>
+                                    <span style={{ fontWeight: 600, color: 'var(--color-ink)' }}>{c.authorName}</span>
+                                    <span className="num-inline">{formatDayMonth(new Date(c.createdAt))}, {formatTime(new Date(c.createdAt))}</span>
+                                </div>
+                                <div style={{ fontSize: 14, whiteSpace: 'pre-wrap', lineHeight: 1.45, marginTop: 2 }}>{c.text}</div>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+
+                <div style={{ fontSize: 12, color: 'var(--color-ink-60)' }}>
+                    Чек-листы и файлы удобнее вести на компьютере.
                 </div>
             </div>
         </Sheet>
@@ -731,14 +974,18 @@ function TaskDetailSheet({ task, assigneeName, onClose, onChange, onDelete }: {
 }
 
 /** Compact create-task form. Title + assignee + deadline chip + priority. */
-function CreateTaskSheet({ onClose, onCreated }: {
+function CreateTaskSheet({ onClose, onCreated, positions }: {
     onClose: () => void;
     onCreated: (t: AdminTask) => void;
+    positions: StaffPosition[];
 }) {
     const { users, currentUser } = useUserStore();
     const [title, setTitle] = useState('');
     const [description, setDescription] = useState('');
-    const [assigneeId, setAssigneeId] = useState<string | null>(currentUser?.id ?? null);
+    // «Кому»: id человека, «pos:<id>» — должность, '' — никому.
+    const [target, setTarget] = useState<string>(currentUser?.id ?? '');
+    const positionId = target.startsWith('pos:') ? target.slice(4) : null;
+    const assigneeId = target && !positionId ? target : null;
     const [deadlinePreset, setDeadlinePreset] = useState<'today' | 'tomorrow' | 'week' | 'none' | 'custom'>('none');
     const [customDay, setCustomDay] = useState('');
     const [priority, setPriority] = useState<TaskPriority>('MEDIUM');
@@ -780,6 +1027,7 @@ function CreateTaskSheet({ onClose, onCreated }: {
                 status: 'TODO',
                 assigneeId: assigneeId ?? undefined,
                 assigneeName: assignee?.name ?? assignee?.email ?? undefined,
+                positionId: positionId ?? undefined,
                 deadline: deadline ? deadline.toISOString() : undefined,
                 labels: recurrence ? withRecurrence([], recurrence) : [],
                 participants: [],
@@ -788,7 +1036,6 @@ function CreateTaskSheet({ onClose, onCreated }: {
                 sortOrder: 0,
             });
             onCreated(created);
-            toast.success('Задача создана');
         } catch (e: any) {
             // Surface validation errors verbatim — Pydantic 422 returns an
             // array of issues; default toast was eating those and showing
@@ -843,18 +1090,27 @@ function CreateTaskSheet({ onClose, onCreated }: {
                     />
                 </Field>
 
-                <Field label="Кому">
-                    <Select
-                        value={assigneeId ?? ''}
-                        onChange={e => setAssigneeId(e.target.value || null)}
-                    >
+                <Field
+                    label="Кому"
+                    hint={positionId
+                        ? 'Задачу получат все, кто сейчас на этой должности. Сменится человек — задача останется.'
+                        : !target ? 'Без исполнителя задача уйдёт в рабочий чат: «кто возьмёт?»' : undefined}
+                >
+                    <Select value={target} onChange={e => setTarget(e.target.value)}>
                         <option value="">Не назначать</option>
-                        {sortedUsers.map(u => (
-                            <option key={u.id} value={u.id}>
-                                {u.name || u.email}
-                                {u.id === currentUser?.id ? ' (мне)' : ''}
-                            </option>
-                        ))}
+                        {positions.length > 0 && (
+                            <optgroup label="Должность">
+                                {positions.map(p => <option key={p.id} value={`pos:${p.id}`}>{p.title}</option>)}
+                            </optgroup>
+                        )}
+                        <optgroup label="Человек">
+                            {sortedUsers.map(u => (
+                                <option key={u.id} value={u.id}>
+                                    {u.name || u.email}
+                                    {u.id === currentUser?.id ? ' (мне)' : ''}
+                                </option>
+                            ))}
+                        </optgroup>
                     </Select>
                 </Field>
 
@@ -973,6 +1229,23 @@ function humanizeDeadline(d: Date): string {
     if (ms < 7 * 86400000) return `до ${formatDateLabel(d)}`;
     return `до ${formatDayMonth(d)}`;
 }
+
+/** Строка-кнопка «открыть выбор» в карточке задачи (должность, исполнитель). */
+const pickerButton: React.CSSProperties = {
+    width: '100%',
+    minHeight: 44,
+    background: 'var(--color-card)',
+    border: '1px solid var(--color-ink-20)',
+    borderRadius: 8,
+    padding: '10px 12px',
+    fontSize: 16,
+    fontFamily: 'inherit',
+    color: 'var(--color-ink)',
+    cursor: 'pointer',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+};
 
 const fieldLabel: React.CSSProperties = {
     fontSize: 14, fontWeight: 600,

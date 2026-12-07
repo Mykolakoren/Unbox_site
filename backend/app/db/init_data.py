@@ -330,6 +330,26 @@ def migrate_add_columns():
                 if dialect == 'postgresql':
                     logger.error(f"[migrate] booking.{_col} НЕ добавлена: {_e!r} — запросы броней будут падать")
 
+    # admin_tasks: должность-ответственный, короткий номер и отметка о закрытии
+    # (задачи команды в боте, 07.12.2026). Обнуляемые и без дефолта: старый код
+    # их просто не видит. Ошибку в Postgres не глотаем молча — без колонок упадёт
+    # каждый запрос доски задач.
+    for _col, _typ in (
+        ("position_id", "VARCHAR"), ("position_name", "VARCHAR"), ("number", "INTEGER"),
+        ("completed_at", "TIMESTAMP"), ("completed_by_name", "VARCHAR"),
+    ):
+        with engine.connect() as conn:
+            try:
+                if dialect == 'postgresql':
+                    conn.execute(text(f"ALTER TABLE admin_tasks ADD COLUMN IF NOT EXISTS {_col} {_typ}"))
+                else:
+                    conn.execute(text(f"ALTER TABLE admin_tasks ADD COLUMN {_col} {_typ}"))
+                conn.commit()
+            except Exception as _e:
+                conn.rollback()
+                if dialect == 'postgresql':
+                    logger.error(f"[migrate] admin_tasks.{_col} НЕ добавлена: {_e!r} — доска задач будет падать")
+
     # ── Hot-path indexes (2026-07-13 audit) ───────────────────────────────
     # `booking` carried indexes only on user_id / created_at / payment_status /
     # reminder_sent_at / created_by_id, while ~69 queries filter on date,
@@ -596,10 +616,24 @@ def auto_backfill_gcal_alias_codes():
             sess.commit()
 
 
+def prepare_team_tasks():
+    """Задачи команды (07.12.2026): раздать старым задачам номера «№N» и один раз
+    завести должность «Администратор». Повторный запуск ничего не меняет; сбой
+    не мешает серверу подняться."""
+    try:
+        from app.services import task_notify
+        with Session(engine) as session:
+            task_notify.backfill_numbers(session)
+            task_notify.seed_positions(session)
+    except Exception:
+        logger.exception("[tasks] подготовка задач команды не удалась")
+
+
 def init_data():
     migrate_add_columns()
     rescue_orphaned_crm()
     auto_backfill_gcal_alias_codes()
+    prepare_team_tasks()
     with Session(engine) as session:
         
         # Init User — guarded: skip the seed if the operator left the default

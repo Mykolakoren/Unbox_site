@@ -1,12 +1,16 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useAdminTaskStore, type TaskStatus, type TaskPriority } from '../../store/adminTaskStore';
 import type { AdminTask } from '../../api/adminTasks';
-import { adminTasksApi, type AdminTaskComment, type ChecklistItem, type TaskAttachment } from '../../api/adminTasks';
+import { adminTasksApi, type AdminTaskComment, type ChecklistItem, type TaskAttachment, type StaffPosition } from '../../api/adminTasks';
 import { useUserStore } from '../../store/userStore';
+import { isViewOnlyStaff } from '../../utils/permissions';
+import { isTelegramLinked } from '../mobile/TelegramConnectCard';
+import { getRecurrence, withRecurrence, recurrenceLabel, type Recurrence } from '../mobile/admin/taskRecurrence';
 import {
     GripVertical, User, Users, Clock, Trash2, Plus, Search,
     X, MessageSquare, CheckSquare, Square, Tag, Send, Loader2,
-    Archive, Link2, Paperclip, Upload, FileText,
+    Archive, Link2, Paperclip, Upload, FileText, Briefcase, Repeat,
 } from 'lucide-react';
 import { format, isPast, isToday, differenceInDays } from 'date-fns';
 import clsx from 'clsx';
@@ -52,9 +56,34 @@ const LABEL_OPTIONS = [
 // ── Main Component ───────────────────────────────────────────────────────────
 
 export function AdminTasksBoard() {
-        const { tasks, loading, fetchTasks, addTask, updateTask, deleteTask, moveTask } = useAdminTaskStore();
-    const { users } = useUserStore();
-    const admins = useMemo(() => users.filter(u => ['admin', 'senior_admin', 'owner'].includes(u.role || '')), [users]);
+    const { tasks, loading, error, fetchTasks, refreshTasks, addTask, updateTask, deleteTask, moveTask } = useAdminTaskStore();
+    const { users, currentUser } = useUserStore();
+    // Администратор «только просмотр» задач не видит (решение 01.12) — в списках его нет.
+    const admins = useMemo(
+        () => users.filter(u => ['admin', 'senior_admin', 'owner'].includes(u.role || '') && !isViewOnlyStaff(u)),
+        [users],
+    );
+
+    // 07.12: должности. Ответственным у задачи может быть должность — задачу
+    // получают все, кто её сейчас занимает; сменился человек — задачи остаются.
+    const [positions, setPositions] = useState<StaffPosition[]>([]);
+    const [showPositions, setShowPositions] = useState(false);
+    const loadPositions = useCallback(
+        () => adminTasksApi.listPositions().then(setPositions).catch(() => {}),
+        [],
+    );
+    const canManagePositions = currentUser?.role === 'owner' || currentUser?.role === 'senior_admin';
+    const myPositionIds = useMemo(
+        () => new Set(positions.filter(p => !!currentUser?.id && p.holderIds.includes(currentUser.id)).map(p => p.id)),
+        [positions, currentUser?.id],
+    );
+    /** «Моя»: я исполнитель — или задача на моей должности и её ещё никто не взял. */
+    const isMine = useCallback(
+        (t: AdminTask) => t.assigneeId
+            ? t.assigneeId === currentUser?.id
+            : (!!t.positionId && myPositionIds.has(t.positionId)),
+        [currentUser?.id, myPositionIds],
+    );
 
     const [editingTask, setEditingTask] = useState<AdminTask | null>(null);
     const [quickAddCol, setQuickAddCol] = useState<TaskStatus | null>(null);
@@ -66,7 +95,25 @@ export function AdminTasksBoard() {
     const [activeId, setActiveId] = useState<string | null>(null);
     const { confirm: askConfirm } = useConfirmDialog();
 
-    useEffect(() => { fetchTasks(); }, [fetchTasks]);
+    const [loadedOnce, setLoadedOnce] = useState(false);
+    useEffect(() => {
+        fetchTasks().finally(() => setLoadedOnce(true));
+        loadPositions();
+    }, [fetchTasks, loadPositions]);
+
+    // Кнопка «Открыть на сайте» в боте ведёт на ?task=<id> — открываем эту задачу.
+    const [searchParams, setSearchParams] = useSearchParams();
+    useEffect(() => {
+        const id = searchParams.get('task');
+        // Список не загрузился — не говорим «задачи уже нет» и ссылку не теряем.
+        if (!id || !loadedOnce || loading || error) return;
+        const found = tasks.find(t => t.id === id);
+        if (found) setEditingTask(found);
+        else toast.info('Этой задачи уже нет — возможно, её удалили');
+        const next = new URLSearchParams(searchParams);
+        next.delete('task');
+        setSearchParams(next, { replace: true });
+    }, [loadedOnce, loading, error, tasks, searchParams, setSearchParams]);
 
     // Задача удаляется с сервера насовсем вместе с чек-листом и комментариями.
     // Раньше хватало одного промаха по крошечной корзине рядом с DONE —
@@ -96,19 +143,40 @@ export function AdminTasksBoard() {
         let result = tasks;
         if (searchQuery) {
             const q = searchQuery.toLowerCase();
-            result = result.filter(t => t.title.toLowerCase().includes(q) || (t.description || '').toLowerCase().includes(q));
+            result = result.filter(t => t.title.toLowerCase().includes(q)
+                || (t.description || '').toLowerCase().includes(q)
+                || (t.positionName || '').toLowerCase().includes(q)
+                || (t.number != null && `№${t.number}`.includes(q)));
         }
         if (filterPriority) result = result.filter(t => t.priority === filterPriority);
-        if (filterAssignee) result = result.filter(t => t.assigneeId === filterAssignee);
+        // «Ответственный»: «мои», должность («pos:<id>») или человек.
+        if (filterAssignee === 'mine') result = result.filter(isMine);
+        else if (filterAssignee.startsWith('pos:')) result = result.filter(t => t.positionId === filterAssignee.slice(4));
+        else if (filterAssignee) result = result.filter(t => t.assigneeId === filterAssignee);
         return result;
-    }, [tasks, searchQuery, filterPriority, filterAssignee]);
+    }, [tasks, searchQuery, filterPriority, filterAssignee, isMine]);
 
     const getColumnTasks = (status: TaskStatus) => {
         let colTasks = filteredTasks.filter(t => t.status === status);
         if (status === 'DONE' && !showArchive) {
             colTasks = colTasks.filter(t => differenceInDays(new Date(), new Date(t.updatedAt)) <= 7);
         }
-        return colTasks.sort((a, b) => a.sortOrder - b.sortOrder);
+        // Порядок в колонке: просроченное и срочное — наверху, дальше по сроку.
+        // (Раньше карточки стояли в порядке создания: срочная могла быть в самом низу.)
+        const now = Date.now();
+        const rank = (t: AdminTask) => {
+            if (status === 'DONE') return 0;
+            const overdue = !!t.deadline && new Date(t.deadline).getTime() < now;
+            return overdue ? 0 : t.priority === 'HIGH' ? 1 : t.priority === 'MEDIUM' ? 2 : 3;
+        };
+        const due = (t: AdminTask) => (t.deadline ? new Date(t.deadline).getTime() : Infinity);
+        // Старый ручной порядок (sortOrder) — только при прочих равных: у давних
+        // задач он остался от прежних перетаскиваний и перебивал бы просроченное.
+        return [...colTasks].sort((a, b) => {
+            if (status === 'DONE') return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+            return rank(a) - rank(b) || due(a) - due(b) || a.sortOrder - b.sortOrder
+                || new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+        });
     };
 
     const archivedCount = useMemo(() =>
@@ -144,13 +212,20 @@ export function AdminTasksBoard() {
     // Перемещение: стор сразу двигает карточку и возвращает её при ошибке.
     // «Перенесли» — только после ответа сервера (G8-admin-ops-M1).
     const handleMove = async (taskId: string, status: TaskStatus, announce = true) => {
+        const moved = tasks.find(t => t.id === taskId);
         try {
             await moveTask(taskId, status);
             if (announce) toast.success(`Перенесли в «${COLUMNS.find(c => c.id === status)?.title}»`);
+            // Закрыли повторяющуюся — сервер уже завёл следующую, показываем её.
+            if (status === 'DONE' && moved && moved.status !== 'DONE' && getRecurrence(moved)) void refreshTasks();
         } catch (e) {
             toastApiError(e, 'Не получилось перенести задачу');
         }
     };
+
+    // Сервер не завёл новую, а вернул уже открытую такую же повторяющуюся задачу.
+    const twinText = (task: AdminTask) =>
+        `Такая повторяющаяся задача уже открыта${task.number != null ? ` (№${task.number})` : ''} — вторую не заводили`;
 
     // Создание/правка из окна: true — сохранено (окно можно закрыть),
     // false — ошибка показана, введённое остаётся в окне.
@@ -159,9 +234,13 @@ export function AdminTasksBoard() {
             if (task.id) {
                 await updateTask(task.id, data);
                 toast.success('Задача сохранена');
+                if (data.status === 'DONE' && task.status !== 'DONE' && getRecurrence({ labels: data.labels ?? task.labels ?? [] })) {
+                    void refreshTasks();
+                }
             } else {
-                await addTask(data);
-                toast.success('Задача создана');
+                const created = await addTask(data);
+                if (created.existed) toast.info(twinText(created.task));
+                else toast.success('Задача создана');
             }
             return true;
         } catch (e) {
@@ -181,8 +260,9 @@ export function AdminTasksBoard() {
 
     const handleQuickAdd = async (status: TaskStatus) => {
         if (!quickAddTitle.trim()) return;
+        let created: { task: AdminTask; existed: boolean };
         try {
-            await addTask({ title: quickAddTitle.trim(), status });
+            created = await addTask({ title: quickAddTitle.trim(), status });
         } catch (e) {
             // Название не стираем — можно нажать «Создать» ещё раз.
             toastApiError(e, 'Не получилось создать задачу');
@@ -190,7 +270,8 @@ export function AdminTasksBoard() {
         }
         setQuickAddTitle('');
         setQuickAddCol(null);
-        toast.success('Задача создана');
+        if (created.existed) toast.info(twinText(created.task));
+        else toast.success('Задача создана');
     };
 
     const activeTask = activeId ? tasks.find(t => t.id === activeId) : null;
@@ -203,6 +284,11 @@ export function AdminTasksBoard() {
                 tasks={tasks}
                 loading={loading}
                 admins={admins}
+                allUsers={users}
+                positions={positions}
+                canManagePositions={canManagePositions}
+                showPositions={showPositions} setShowPositions={setShowPositions}
+                onPositionsChanged={async () => { await Promise.all([loadPositions(), refreshTasks()]); }}
                 editingTask={editingTask} setEditingTask={setEditingTask}
                 quickAddCol={quickAddCol} setQuickAddCol={setQuickAddCol}
                 quickAddTitle={quickAddTitle} setQuickAddTitle={setQuickAddTitle}
@@ -230,8 +316,8 @@ export function AdminTasksBoard() {
 
 // ── Edit Modal ───────────────────────────────────────────────────────────────
 
-function TaskEditModal({ task, admins, onClose, onSave, onDelete }: {
-    task: AdminTask; admins: any[]; onClose: () => void; onSave: (data: any) => Promise<void>; onDelete?: () => Promise<void>;
+function TaskEditModal({ task, admins, positions, onClose, onSave, onDelete }: {
+    task: AdminTask; admins: any[]; positions: StaffPosition[]; onClose: () => void; onSave: (data: any) => Promise<void>; onDelete?: () => Promise<void>;
 }) {
     const isNew = !task.id;
     const [title, setTitle] = useState(task.title);
@@ -240,10 +326,14 @@ function TaskEditModal({ task, admins, onClose, onSave, onDelete }: {
     const [priority, setPriority] = useState(task.priority);
     const [assigneeId, setAssigneeId] = useState(task.assigneeId || '');
     const [assigneeName, setAssigneeName] = useState(task.assigneeName || '');
+    const [positionId, setPositionId] = useState(task.positionId || '');
+    // Повтор хранится служебной меткой «regular:<период>» — в списке меток её не показываем.
+    const plainLabels = (task.labels || []).filter(l => !l.startsWith('regular:'));
+    const [recurrence, setRecurrence] = useState<Recurrence | null>(getRecurrence(task));
     const [participants, setParticipants] = useState<{ id: string; name: string }[]>(task.participants || []);
     const [startDate, setStartDate] = useState(task.startDate ? format(new Date(task.startDate), "yyyy-MM-dd") : '');
     const [deadline, setDeadline] = useState(task.deadline ? format(new Date(task.deadline), "yyyy-MM-dd") : '');
-    const [labels, setLabels] = useState<string[]>(task.labels || []);
+    const [labels, setLabels] = useState<string[]>(plainLabels);
     const [checklist, setChecklist] = useState<ChecklistItem[]>(task.checklist || []);
     const [newCheckItem, setNewCheckItem] = useState('');
     const [attachments, setAttachments] = useState<TaskAttachment[]>(task.attachments || []);
@@ -262,13 +352,35 @@ function TaskEditModal({ task, admins, onClose, onSave, onDelete }: {
         }
     }, [task.id]);
 
+    const day = (v?: string | null) => (v ? format(new Date(v), 'yyyy-MM-dd') : '');
+
     const handleSave = async () => {
         if (!title.trim()) { toast.error('Введите название'); return; }
         setSaving(true);
         try {
-            await onSave({ title: title.trim(), description, status, priority, assigneeId: assigneeId || undefined, assigneeName: assigneeName || undefined,
+            // null — «снять»: раньше «Не назначен» до сервера не доходил и исполнитель оставался.
+            const full: Record<string, unknown> = { title: title.trim(), description, status, priority,
+                assigneeId: assigneeId || null, assigneeName: assigneeName || null, positionId: positionId || null,
                 participants, startDate: startDate ? new Date(startDate + 'T00:00:00').toISOString() : null,
-                deadline: deadline ? new Date(deadline + 'T23:59:59').toISOString() : null, labels, checklist, attachments });
+                deadline: deadline ? new Date(deadline + 'T23:59:59').toISOString() : null,
+                labels: withRecurrence(labels, recurrence), checklist, attachments };
+            if (isNew) { await onSave(full); return; }
+            // У существующей задачи отправляем только то, что в окне поменяли. Пока окно
+            // открыто, задачу могли взять в работу или закрыть из бота — сохранение
+            // всей карточки целиком молча вернуло бы её в прежнее состояние.
+            const was: Record<string, unknown> = { title: task.title, description: task.description || '',
+                status: task.status, priority: task.priority,
+                assigneeId: task.assigneeId || null, assigneeName: task.assigneeName || null,
+                positionId: task.positionId || null, participants: task.participants || [],
+                startDate: day(task.startDate), deadline: day(task.deadline),
+                labels: withRecurrence(plainLabels, getRecurrence(task)),
+                checklist: task.checklist || [], attachments: task.attachments || [] };
+            const now: Record<string, unknown> = { ...full, startDate, deadline };
+            const changed: Record<string, unknown> = {};
+            for (const key of Object.keys(full)) {
+                if (JSON.stringify(now[key]) !== JSON.stringify(was[key])) changed[key] = full[key];
+            }
+            await onSave(changed);
         } finally {
             setSaving(false);
         }
@@ -278,8 +390,10 @@ function TaskEditModal({ task, admins, onClose, onSave, onDelete }: {
     const { confirm: askClose } = useConfirmDialog();
     const dirty = title !== task.title || description !== (task.description || '') || status !== task.status
         || priority !== task.priority || assigneeId !== (task.assigneeId || '')
+        || positionId !== (task.positionId || '') || recurrence !== getRecurrence(task)
+        || startDate !== day(task.startDate) || deadline !== day(task.deadline)
         || JSON.stringify(participants) !== JSON.stringify(task.participants || [])
-        || JSON.stringify(labels) !== JSON.stringify(task.labels || [])
+        || JSON.stringify(labels) !== JSON.stringify(plainLabels)
         || JSON.stringify(checklist) !== JSON.stringify(task.checklist || [])
         || JSON.stringify(attachments) !== JSON.stringify(task.attachments || [])
         || newCheckItem.trim() !== '' || newComment.trim() !== '';
@@ -328,7 +442,22 @@ function TaskEditModal({ task, admins, onClose, onSave, onDelete }: {
         setUploadingFile(false);
         e.target.value = '';
     };
-    const handleAddComment = async () => { if (!newComment.trim() || !task.id) return; const c = await adminTasksApi.addComment(task.id, newComment.trim()); setComments(prev => [c, ...prev]); setNewComment(''); };
+    const handleAddComment = async () => {
+        if (!newComment.trim() || !task.id) return;
+        try {
+            const c = await adminTasksApi.addComment(task.id, newComment.trim());
+            setComments(prev => [c, ...prev]);
+            setNewComment('');
+        } catch (e) {
+            // Текст остаётся в поле — можно отправить ещё раз.
+            toastApiError(e, 'Не получилось отправить комментарий');
+        }
+    };
+    // Исполнитель или должность задачи, которых уже нет в списках (человек ушёл в
+    // «только просмотр»/архив, должность удалили): без своей строки список показал бы
+    // «Не назначен», хотя задача всё ещё на нём.
+    const assigneeMissing = !!assigneeId && !admins.some(a => String((a as any).id || a.email) === assigneeId);
+    const positionMissing = !!positionId && !positions.some(p => p.id === positionId);
     const handleAssigneeChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
         const val = e.target.value; setAssigneeId(val);
         const admin = admins.find(a => String((a as any).id || a.email) === val); setAssigneeName(admin?.name || '');
@@ -338,7 +467,7 @@ function TaskEditModal({ task, admins, onClose, onSave, onDelete }: {
         <Sheet
             open
             onClose={requestClose}
-            title={isNew ? 'Новая задача' : 'Задача'}
+            title={isNew ? 'Новая задача' : task.number != null ? `Задача №${task.number}` : 'Задача'}
             width={680}
             footer={
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', flexWrap: 'wrap' }}>
@@ -366,24 +495,55 @@ function TaskEditModal({ task, admins, onClose, onSave, onDelete }: {
                     <div className="grid grid-cols-3 gap-3">
                         <div>
                             <label className="block text-xs font-semibold text-ink-60 mb-1">Статус</label>
-                            <select value={status} onChange={e => setStatus(e.target.value as TaskStatus)} className="w-full px-3 py-2 border border-gray-200 rounded-xl text-sm outline-none">
+                            <select aria-label="Статус" value={status} onChange={e => setStatus(e.target.value as TaskStatus)} className="w-full px-3 py-2 border border-gray-200 rounded-xl text-sm outline-none">
                                 <option value="TODO">К выполнению</option><option value="IN_PROGRESS">В процессе</option><option value="DONE">Готово</option>
                             </select>
                         </div>
                         <div>
                             <label className="block text-xs font-semibold text-ink-60 mb-1">Приоритет</label>
-                            <select value={priority} onChange={e => setPriority(e.target.value as TaskPriority)} className="w-full px-3 py-2 border border-gray-200 rounded-xl text-sm outline-none">
+                            <select aria-label="Приоритет" value={priority} onChange={e => setPriority(e.target.value as TaskPriority)} className="w-full px-3 py-2 border border-gray-200 rounded-xl text-sm outline-none">
                                 <option value="LOW">Низкий</option><option value="MEDIUM">Средний</option><option value="HIGH">Срочно</option>
                             </select>
                         </div>
                         <div>
-                            <label className="block text-xs font-semibold text-ink-60 mb-1">Ответственный</label>
-                            <select value={assigneeId} onChange={handleAssigneeChange} className="w-full px-3 py-2 border border-gray-200 rounded-xl text-sm outline-none">
-                                <option value="">— Не назначен —</option>
+                            <label className="block text-xs font-semibold text-ink-60 mb-1"><Repeat size={12} className="inline mr-1" />Повтор</label>
+                            <select aria-label="Повтор" value={recurrence || ''} onChange={e => setRecurrence((e.target.value || null) as Recurrence | null)} className="w-full px-3 py-2 border border-gray-200 rounded-xl text-sm outline-none">
+                                <option value="">Разовая</option>
+                                {(['daily', 'weekly', 'biweekly', 'monthly'] as Recurrence[]).map(r => <option key={r} value={r}>{recurrenceLabel(r)}</option>)}
+                            </select>
+                        </div>
+                    </div>
+                    {recurrence && (
+                        <p className="text-xs text-ink-60 -mt-3">Когда задачу отметят сделанной, следующая создастся сама — с тем же ответственным и сдвинутым сроком.</p>
+                    )}
+                    {/* Ответственный: должность и/или человек */}
+                    <div className="grid grid-cols-2 gap-3">
+                        <div>
+                            <label className="block text-xs font-semibold text-ink-60 mb-1"><Briefcase size={12} className="inline mr-1" />Должность</label>
+                            <select aria-label="Должность" value={positionId} onChange={e => setPositionId(e.target.value)} className="w-full px-3 py-2 border border-gray-200 rounded-xl text-sm outline-none">
+                                <option value="">— Без должности —</option>
+                                {positionMissing && <option value={positionId}>{task.positionName || 'Должность'} (удалена)</option>}
+                                {positions.map(p => <option key={p.id} value={p.id}>{p.title}</option>)}
+                            </select>
+                        </div>
+                        <div>
+                            <label className="block text-xs font-semibold text-ink-60 mb-1"><User size={12} className="inline mr-1" />Исполнитель</label>
+                            <select aria-label="Исполнитель" value={assigneeId} onChange={handleAssigneeChange} className="w-full px-3 py-2 border border-gray-200 rounded-xl text-sm outline-none">
+                                <option value="">{positionId ? '— Кто возьмёт в работу —' : '— Не назначен —'}</option>
+                                {assigneeMissing && <option value={assigneeId}>{assigneeName || 'Сотрудник'} (уже не в команде задач)</option>}
                                 {admins.map(a => <option key={a.email} value={String((a as any).id || a.email)}>{a.name}</option>)}
                             </select>
                         </div>
                     </div>
+                    <p className="text-xs text-ink-60 -mt-3">
+                        {positionId && assigneeId
+                            ? `Задачу ведёт ${assigneeName || 'исполнитель'}. Снимете исполнителя — она вернётся всем, кто на этой должности.`
+                            : positionId
+                            ? 'Задачу получат все, кто сейчас на этой должности. Сменится человек — задача останется за должностью.'
+                            : !assigneeId
+                                ? 'Без должности и исполнителя задача уйдёт в рабочий чат: «кто возьмёт?»'
+                                : 'О задаче и её ходе бот напишет исполнителю в Telegram.'}
+                    </p>
                     {/* Participants */}
                     <div>
                         <label className="block text-xs font-semibold text-ink-60 mb-1"><Users size={12} className="inline mr-1" />Участники</label>
@@ -529,6 +689,11 @@ type GHTBProps = {
     tasks: AdminTask[];
     loading: boolean;
     admins: any[];
+    allUsers: any[];
+    positions: StaffPosition[];
+    canManagePositions: boolean;
+    showPositions: boolean; setShowPositions: (v: boolean) => void;
+    onPositionsChanged: () => Promise<void>;
     editingTask: AdminTask | null; setEditingTask: (t: AdminTask | null) => void;
     quickAddCol: TaskStatus | null; setQuickAddCol: (s: TaskStatus | null) => void;
     quickAddTitle: string; setQuickAddTitle: (v: string) => void;
@@ -571,9 +736,16 @@ function GridHouseAdminTasksBoard(p: GHTBProps) {
                     title="Задачи"
                     description={p.loading ? undefined : `${ruCountWord(p.tasks.length, ['задача', 'задачи', 'задач'])} · готово ${p.tasks.filter(t => t.status === 'DONE').length}`}
                     actions={
-                        <Button icon={<Plus size={16} aria-hidden="true" />} onClick={() => p.setEditingTask(p.emptyNewTask)}>
-                            Новая задача
-                        </Button>
+                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                            {p.canManagePositions && (
+                                <Button variant="secondary" icon={<Briefcase size={16} aria-hidden="true" />} onClick={() => p.setShowPositions(true)}>
+                                    Должности
+                                </Button>
+                            )}
+                            <Button icon={<Plus size={16} aria-hidden="true" />} onClick={() => p.setEditingTask(p.emptyNewTask)}>
+                                Новая задача
+                            </Button>
+                        </div>
                     }
                 />
 
@@ -624,9 +796,17 @@ function GridHouseAdminTasksBoard(p: GHTBProps) {
                             style={{ flex: narrow ? 1 : undefined, minWidth: 0, fontFamily: GH_MONO, fontSize: 12, letterSpacing: '0.06em', textTransform: 'uppercase', background: GH.paper, color: GH.ink, border: `1px solid ${GH.ink10}`, padding: '8px 10px', outline: 'none', cursor: 'pointer' }}
                         >
                             <option value="">Все ответственные</option>
-                            {p.admins.map((a: any) => (
-                                <option key={a.email} value={String(a.id || a.email)}>{a.name}</option>
-                            ))}
+                            <option value="mine">Мои задачи</option>
+                            {p.positions.length > 0 && (
+                                <optgroup label="Должность">
+                                    {p.positions.map(pos => <option key={pos.id} value={`pos:${pos.id}`}>{pos.title}</option>)}
+                                </optgroup>
+                            )}
+                            <optgroup label="Человек">
+                                {p.admins.map((a: any) => (
+                                    <option key={a.email} value={String(a.id || a.email)}>{a.name}</option>
+                                ))}
+                            </optgroup>
                         </select>
                         {p.hasFilters && (
                             <button
@@ -787,6 +967,7 @@ function GridHouseAdminTasksBoard(p: GHTBProps) {
                     key={p.editingTask.id || 'new'}
                     task={p.editingTask}
                     admins={p.admins}
+                    positions={p.positions}
                     onClose={() => p.setEditingTask(null)}
                     onSave={async (data) => {
                         // Окно закрываем только после успешного сохранения.
@@ -796,7 +977,221 @@ function GridHouseAdminTasksBoard(p: GHTBProps) {
                     onDelete={p.editingTask.id ? async () => { if (await p.confirmDeleteTask(p.editingTask!)) p.setEditingTask(null); } : undefined}
                 />
             )}
+
+            {p.showPositions && (
+                <PositionsSheet
+                    positions={p.positions}
+                    admins={p.admins}
+                    allUsers={p.allUsers}
+                    tasks={p.tasks}
+                    onClose={() => p.setShowPositions(false)}
+                    onChanged={p.onPositionsChanged}
+                />
+            )}
         </div>
+    );
+}
+
+// ── Должности ────────────────────────────────────────────────────────────────
+// Владелец 07.12: «будет новый админ — подключили и работаем». Задача ставится
+// на должность; кто должность занимает — тот получает её задачи и сообщения бота.
+
+function PositionsSheet({ positions, admins, allUsers, tasks, onClose, onChanged }: {
+    positions: StaffPosition[]; admins: any[]; allUsers: any[]; tasks: AdminTask[]; onClose: () => void;
+    onChanged: () => Promise<void>;
+}) {
+    const [busy, setBusy] = useState(false);
+    const [newTitle, setNewTitle] = useState('');
+    const [titles, setTitles] = useState<Record<string, string>>({});
+    const { confirm: askConfirm } = useConfirmDialog();
+
+    // Одно действие — один запрос. Ждём, пока список должностей обновится, и только
+    // потом снова открываем кнопки: вторая правка подряд иначе собралась бы из
+    // старого списка и потеряла бы только что добавленного человека.
+    // true — получилось.
+    const run = async (action: () => Promise<unknown>, okText: string, failText: string): Promise<boolean> => {
+        setBusy(true);
+        try {
+            await action();
+            toast.success(okText);
+            await onChanged();
+            return true;
+        } catch (e) {
+            toastApiError(e, failText);
+            return false;
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    // Имя берём из всех сотрудников: человек мог уйти в «только просмотр» или в архив.
+    const personName = (id: string) =>
+        (admins.find(a => String(a.id) === id) || allUsers.find(u => String(u.id) === id))?.name || 'Сотрудник';
+    const openCount = (id: string) => tasks.filter(t => t.positionId === id && t.status !== 'DONE').length;
+
+    const addPosition = async () => {
+        const title = newTitle.trim();
+        if (!title) return;
+        const ok = await run(() => adminTasksApi.createPosition(title), `Должность «${title}» добавлена`, 'Не получилось добавить должность');
+        if (ok) setNewTitle('');   // при ошибке введённое остаётся в поле
+    };
+    // Переименование не запирает остальные кнопки: поле сохраняется, когда из него
+    // уходят, — «запертая» кнопка съела бы то самое нажатие, которым из поля ушли.
+    const rename = async (pos: StaffPosition) => {
+        const title = (titles[pos.id] ?? pos.title).trim();
+        const forget = () => setTitles(prev => { const next = { ...prev }; delete next[pos.id]; return next; });
+        if (!title || title === pos.title) { forget(); return; }
+        try {
+            await adminTasksApi.updatePosition(pos.id, { title });
+            toast.success('Название сохранено');
+            await onChanged();
+        } catch (e) {
+            toastApiError(e, 'Не получилось переименовать должность');
+        } finally {
+            forget();              // после ошибки в поле снова прежнее название
+        }
+    };
+    const addHolder = (pos: StaffPosition, userId: string) => {
+        if (!userId || pos.holderIds.includes(userId)) return;
+        const person = admins.find(a => String(a.id) === userId);
+        const tail = isTelegramLinked(person)
+            ? 'Бот написал об этом в Telegram'
+            : 'Telegram не подключён — бот ничего не пришлёт, пока его не подключат в профиле';
+        void run(
+            () => adminTasksApi.updatePosition(pos.id, { holderIds: [...pos.holderIds, userId] }),
+            `${personName(userId)} — теперь «${pos.title}». ${tail}`,
+            'Не получилось добавить человека',
+        );
+    };
+    const removeHolder = async (pos: StaffPosition, userId: string) => {
+        const ok = await askConfirm({
+            title: `Снять с должности «${pos.title}»?`,
+            body: `${personName(userId)} перестанет получать задачи этой должности. Задачи, которые он взял в работу, вернутся должности — их увидит тот, кто её занимает.`,
+            confirmLabel: 'Снять с должности',
+        });
+        if (!ok) return;
+        void run(
+            () => adminTasksApi.updatePosition(pos.id, { holderIds: pos.holderIds.filter(id => id !== userId) }),
+            `${personName(userId)} снят с должности «${pos.title}»`,
+            'Не получилось снять человека с должности',
+        );
+    };
+    const remove = async (pos: StaffPosition) => {
+        const ok = await askConfirm({
+            title: `Удалить должность «${pos.title}»?`,
+            body: 'В списке её больше не будет. Закрытые задачи этой должности останутся в архиве.',
+            confirmLabel: 'Удалить',
+            tone: 'danger',
+        });
+        if (!ok) return;
+        void run(() => adminTasksApi.deletePosition(pos.id), `Должность «${pos.title}» удалена`, 'Не получилось удалить должность');
+    };
+
+    return (
+        <Sheet open onClose={onClose} title="Должности" width={560}>
+            <div className="space-y-5">
+                <p className="text-sm text-ink-80">
+                    Задачу можно поставить не на человека, а на должность — её получат все, кто должность занимает.
+                    Пришёл новый сотрудник — добавьте его сюда, и задачи должности вместе с сообщениями бота сразу его.
+                </p>
+
+                {positions.length === 0 && (
+                    <div className="text-sm text-ink-60 border border-dashed border-gray-200 rounded-xl p-4">
+                        Должностей пока нет. Добавьте первую — например, «Администратор».
+                    </div>
+                )}
+
+                {positions.map(pos => {
+                    const free = admins.filter(a => !pos.holderIds.includes(String(a.id)));
+                    const waiting = openCount(pos.id);
+                    return (
+                        <div key={pos.id} className="border border-gray-200 rounded-xl p-4 space-y-3">
+                            <div className="flex items-center gap-2">
+                                <input
+                                    value={titles[pos.id] ?? pos.title}
+                                    onChange={e => setTitles(prev => ({ ...prev, [pos.id]: e.target.value }))}
+                                    onBlur={() => { void rename(pos); }}
+                                    onKeyDown={e => {
+                                        if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                                        if (e.key === 'Escape') {
+                                            e.stopPropagation();
+                                            setTitles(prev => ({ ...prev, [pos.id]: pos.title }));
+                                        }
+                                    }}
+                                    aria-label="Название должности"
+                                    disabled={busy}
+                                    className="flex-1 px-3 py-2 border border-gray-200 rounded-xl text-sm font-semibold focus:ring-2 focus:ring-unbox-green outline-none"
+                                />
+                                <Button
+                                    variant="quiet"
+                                    disabled={busy}
+                                    icon={<Trash2 size={16} aria-hidden="true" />}
+                                    aria-label={`Удалить должность «${pos.title}»`}
+                                    onClick={() => remove(pos)}
+                                    style={{ color: 'var(--status-danger-fg)' }}
+                                />
+                            </div>
+                            <div className="text-xs text-ink-60">
+                                {waiting > 0 ? `Открытых задач на должности: ${waiting}` : 'Открытых задач на должности нет'}
+                            </div>
+                            <div className="space-y-1.5">
+                                {pos.holderIds.length === 0 && (
+                                    <div className="text-sm text-ink-60">Должность пока никто не занимает — её задачи бот никому не пришлёт.</div>
+                                )}
+                                {pos.holderIds.map(id => {
+                                    const person = admins.find(a => String(a.id) === id);
+                                    return (
+                                        <div key={id} className="flex items-center justify-between gap-2 bg-gray-50 rounded-lg px-3 py-2">
+                                            <div className="min-w-0">
+                                                <div className="text-sm font-medium text-ink truncate">{personName(id)}</div>
+                                                {!person ? (
+                                                    <div className="text-xs text-[color:var(--status-danger-fg)]">
+                                                        Сейчас не в команде задач (только просмотр или архив) — задачи должности не получает.
+                                                    </div>
+                                                ) : !isTelegramLinked(person) && (
+                                                    <div className="text-xs text-[color:var(--status-danger-fg)]">
+                                                        Telegram не подключён — бот не сможет писать. Подключается в профиле сотрудника.
+                                                    </div>
+                                                )}
+                                            </div>
+                                            <Button variant="quiet" size="sm" disabled={busy} onClick={() => removeHolder(pos, id)}>
+                                                Снять
+                                            </Button>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                            <select
+                                value=""
+                                disabled={busy || free.length === 0}
+                                onChange={e => addHolder(pos, e.target.value)}
+                                aria-label={`Добавить человека на должность «${pos.title}»`}
+                                className="w-full px-3 py-2 border border-gray-200 rounded-xl text-sm outline-none"
+                            >
+                                <option value="">{free.length === 0 ? 'Все сотрудники уже на этой должности' : '+ Добавить человека'}</option>
+                                {free.map(a => <option key={a.email} value={String(a.id)}>{a.name}</option>)}
+                            </select>
+                        </div>
+                    );
+                })}
+
+                <div>
+                    <label className="block text-xs font-semibold text-ink-60 mb-1">Новая должность</label>
+                    <div className="flex gap-2">
+                        <input
+                            value={newTitle}
+                            onChange={e => setNewTitle(e.target.value)}
+                            onKeyDown={e => { if (e.key === 'Enter') void addPosition(); }}
+                            aria-label="Название новой должности"
+                            placeholder="Например, «Клинер»"
+                            disabled={busy}
+                            className="flex-1 px-3 py-2 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-unbox-green outline-none"
+                        />
+                        <Button variant="secondary" disabled={busy || !newTitle.trim()} onClick={() => { void addPosition(); }}>Добавить</Button>
+                    </div>
+                </div>
+            </div>
+        </Sheet>
     );
 }
 
@@ -859,13 +1254,23 @@ function GHTaskCardView({ task, onEdit, onDelete, onMove, dragListeners, isDragg
             {/* Top row: index + priority + move buttons */}
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10, gap: 8 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    {task.number != null && (
+                        <span style={{ fontFamily: GH_MONO, fontSize: 12, fontVariantNumeric: 'tabular-nums', color: GH.ink60 }}>
+                            №{task.number}
+                        </span>
+                    )}
                     <span style={{
                         fontFamily: GH_MONO, fontSize: 12, letterSpacing: '0.06em', textTransform: 'uppercase', fontWeight: 700,
                         color: priColor, border: `1px solid ${priColor}`, padding: '2px 6px',
                     }}>
                         {priLabel}
                     </span>
-                    {(task.labels || []).slice(0, 2).map(l => {
+                    {getRecurrence(task) && (
+                        <span title={recurrenceLabel(getRecurrence(task)!)} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontFamily: GH_MONO, fontSize: 12, color: GH.ink60 }}>
+                            <Repeat size={11} aria-hidden="true" />{recurrenceLabel(getRecurrence(task)!)}
+                        </span>
+                    )}
+                    {(task.labels || []).filter(l => !l.startsWith('regular:')).slice(0, 2).map(l => {
                         const opt = LABEL_OPTIONS.find(o => o.value === l);
                         return opt ? (
                             <span key={l} style={{
@@ -961,6 +1366,12 @@ function GHTaskCardView({ task, onEdit, onDelete, onMove, dragListeners, isDragg
             {/* Footer row: assignee + deadline */}
             <div style={{ marginTop: 12, paddingTop: 10, borderTop: `1px solid ${GH.ink10}`, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    {task.positionName && (
+                        <span style={{ fontFamily: GH_MONO, fontSize: 12, letterSpacing: '0.06em', color: GH.ink, border: `1px solid ${GH.ink10}`, padding: '3px 8px', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                            <Briefcase size={10} aria-hidden="true" />
+                            {task.positionName}
+                        </span>
+                    )}
                     {task.assigneeName && (
                         <span style={{ fontFamily: GH_MONO, fontSize: 12, letterSpacing: '0.06em', color: GH.ink, border: `1px solid ${GH.ink10}`, padding: '3px 8px', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                             <User size={10} />
@@ -970,6 +1381,11 @@ function GHTaskCardView({ task, onEdit, onDelete, onMove, dragListeners, isDragg
                     {(task.participants?.length > 0) && (
                         <span style={{ fontFamily: GH_MONO, fontSize: 12, letterSpacing: '0.06em', color: GH.ink60, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                             <Users size={10} />+{task.participants.length}
+                        </span>
+                    )}
+                    {task.status === 'DONE' && task.completedByName && task.completedByName !== task.assigneeName && (
+                        <span style={{ fontFamily: GH_MONO, fontSize: 12, color: GH.ink60 }}>
+                            закрыл(а): {task.completedByName}
                         </span>
                     )}
                 </div>
