@@ -293,10 +293,14 @@ def test_seed_position_from_open_center_staff():
         w.s.add(Location(id="old", name="Unbox Uni", address="Абусеридзе", open_until="2026-09-30",
                          staff_ids=[str(w.ira.id)]))
         w.s.commit()
-        pos = tn.seed_positions(w.s)
-        assert pos.title == "Администратор" and pos.holder_ids == [str(w.valya.id)], \
-            "должность «Администратор» должна собраться из действующих администраторов работающего центра"
-        assert tn.seed_positions(w.s) is None, "должность завелась второй раз"
+        made = tn.seed_positions(w.s)
+        titles = ["Старший администратор", "Администратор", "Каталог специалистов"]
+        assert [p.title for p in made] == titles == [p.title for p in tn.positions(w.s)], \
+            "владелец 07.12: Валя — старший администратор, будут помощники, каталог специалистов — отдельно"
+        assert made[0].holder_ids == [str(w.valya.id)] and made[1].holder_ids == [str(w.valya.id)], \
+            "администраторские должности собираются из действующих администраторов работающего центра"
+        assert made[2].holder_ids == [], "на «Каталог специалистов» человека вписывает владелец"
+        assert tn.seed_positions(w.s) == [] and len(tn.positions(w.s)) == 3, "должности завелись второй раз"
 
 
 # ── События ──────────────────────────────────────────────────────────────────
@@ -412,7 +416,7 @@ def test_switch_off_silences_everything():
     with _world(enabled=False) as w:
         task = _create(w, w.owner, title="Тихая", assignee_id=str(w.valya.id), priority="HIGH")
         _update(w, w.valya, task, status="DONE")
-        assert tn.run_scheduled(w.s) == {"enabled": False, "digests": 0, "weekly": 0}
+        assert tn.run_scheduled(w.s) == {"enabled": False, "digests": 0, "weekly": 0, "due": 0}
         _press(w, w.valya, "tk:r:1")
         w.s.refresh(task)
         assert not w.sent and task.status == "DONE", "бот выключен, а задачи всё равно двигает или пишет"
@@ -940,8 +944,133 @@ def test_weekly_summary_monday_once_in_team_chat():
             w.s.exec(select(AdminTaskNotifyLog)).all()
             assert tn.run_scheduled(w.s)["weekly"] == 0
     with _world() as w:
-        assert tn.run_scheduled(w.s) == {"enabled": True, "digests": 0, "weekly": 0}, "задач нет — писать не о чем"
+        assert tn.run_scheduled(w.s) == {"enabled": True, "digests": 0, "weekly": 0, "due": 0}, \
+            "задач нет — писать не о чем"
         assert not w.sent
+
+
+# Напоминания о сроке (владелец 07.12: «пусть бот ещё напоминает о приближающемся дедлайне»)
+
+def test_deadline_reminder_evening_before_and_on_the_day():
+    with _world() as w:
+        t = _create(w, w.owner, title="Отчёт", assignee_id=str(w.valya.id), deadline=_end_of(date(2026, 10, 6)))
+        _create(w, w.owner, title="Далёкая", assignee_id=str(w.valya.id), deadline=_end_of(date(2026, 10, 9)))
+        _create(w, w.owner, title="Без срока", assignee_id=str(w.valya.id))
+        _create(w, w.owner, title="Готовая", assignee_id=str(w.valya.id), status="DONE",
+                deadline=_end_of(date(2026, 10, 6)))
+        _create(w, w.owner, title="Каждый день", assignee_id=str(w.valya.id), labels=["regular:daily"],
+                deadline=_end_of(date(2026, 10, 6)))
+        w.sent.clear()
+        for hh, mm in ((14, 50), (17, 50), (21, 0)):
+            with H.frozen_time(at=_utc(hh, mm)):
+                assert tn.run_scheduled(w.s)["due"] == 0 and not w.sent, f"напоминание ушло в {hh}:{mm:02d}"
+        with H.frozen_time(at=_utc(18, 10)):
+            assert tn.run_scheduled(w.s)["due"] == 1
+            got = _to(w, w.valya)
+            assert len(w.sent) == 1 and len(got) == 1, "накануне — одно сообщение и только ответственному"
+            assert f"Задача №{t.number}" in _first_line(got[0]) and "напоминание: срок завтра" in _first_line(got[0])
+            assert "Отчёт" in got[0]["text"] and "Каждый день" not in got[0]["text"]
+            assert f"tk:d:{t.number}" in _callbacks(got[0]["markup"]), "под напоминанием нужны кнопки"
+            w.sent.clear()
+        with H.frozen_time(at=_utc(18, 20)):
+            assert tn.run_scheduled(w.s)["due"] == 0 and not w.sent, "напоминание накануне ушло дважды"
+        with H.frozen_time(at=_utc(15, 10, day=6)):
+            assert tn.run_scheduled(w.s)["due"] == 1
+            got = _to(w, w.valya)
+            assert len(w.sent) == 1 and "срок сегодня, задача ещё открыта" in _first_line(got[0])
+            w.sent.clear()
+            assert tn.run_scheduled(w.s)["due"] == 0 and not w.sent, "напоминание в день срока ушло дважды"
+    with _world() as w:
+        t = _create(w, w.owner, title="Отчёт", assignee_id=str(w.valya.id), deadline=_end_of(date(2026, 10, 5)))
+        _update(w, w.valya, t, status="DONE")
+        w.sent.clear()
+        with H.frozen_time(at=_utc(15, 10)):
+            assert tn.run_scheduled(w.s)["due"] == 0 and not w.sent, "о закрытой задаче напоминать незачем"
+
+
+def test_deadline_reminder_is_one_list_per_person_not_a_pile():
+    with _world() as w:
+        pos = _position(w, holders=[w.valya, w.ira])
+        _create(w, w.owner, title="Личная", assignee_id=str(w.valya.id), deadline=_end_of(date(2026, 10, 6)))
+        _create(w, w.owner, title="Срочная должности", position_id=pos.id, priority="HIGH",
+                deadline=_end_of(date(2026, 10, 6)))
+        w.sent.clear()
+        with H.frozen_time(at=_utc(18, 0)):
+            assert tn.run_scheduled(w.s)["due"] == 2
+        mine, hers = _to(w, w.valya), _to(w, w.ira)
+        assert len(mine) == 1 and len(hers) == 1 and not _to(w, w.owner) and not _to(w, TEAM_CHAT)
+        text = mine[0]["text"]
+        assert "Срок завтра" in _first_line(mine[0]) and "задач: 2" in _first_line(mine[0])
+        assert text.index("Срочная должности") < text.index("Личная"), "срочные — первыми"
+        assert mine[0]["markup"] is None and "/tasks" in text
+        assert task_bot.TASK_REF_RE.search(_first_line(mine[0])) is None, \
+            "ответ на список не должен стать комментарием к случайной задаче"
+        assert "Задача №" in _first_line(hers[0]) and "Личная" not in hers[0]["text"], \
+            "у второго человека на должности задача одна — ему карточка, чужая личная задача не видна"
+
+
+def test_deadline_reminder_without_reachable_owner_goes_to_team_chat():
+    with _world() as w:
+        t = _create(w, w.owner, title="Ничья", deadline=_end_of(date(2026, 10, 6)))
+        w.sent.clear()
+        with H.frozen_time(at=_utc(18, 0)):
+            assert tn.run_scheduled(w.s)["due"] == 1
+        post = _to(w, TEAM_CHAT)
+        assert len(w.sent) == 1 and len(post) == 1 and not _to(w, FEED_CHAT)
+        assert f"ЗАДАЧА №{t.number}" in _first_line(post[0]) and "СРОК ЗАВТРА — кто возьмёт?" in _first_line(post[0])
+        assert "<blockquote>" in post[0]["text"] and post[0]["text"].rstrip().endswith(tn.TEAM_TAG)
+        assert f"tk:t:{t.number}" in _callbacks(post[0]["markup"])
+    with _world() as w:
+        _create(w, w.owner, title="Ничья", deadline=_end_of(date(2026, 10, 5)))
+        _create(w, w.owner, title="Без телеграма", assignee_id=str(w.newbie.id), deadline=_end_of(date(2026, 10, 5)))
+        w.sent.clear()
+        with H.frozen_time(at=_utc(15, 0)):
+            assert tn.run_scheduled(w.s)["due"] == 1
+            post = _to(w, TEAM_CHAT)
+            assert len(w.sent) == 1 and len(post) == 1
+            text = post[0]["text"]
+            assert "ЗАДАЧИ · СРОК СЕГОДНЯ, ЕЩЁ ОТКРЫТЫ" in _first_line(post[0]) and text.rstrip().endswith(tn.TEAM_TAG)
+            assert "исполнителя нет" in text and "Новый админ" in text
+            w.sent.clear()
+            assert tn.run_scheduled(w.s)["due"] == 0 and not w.sent
+    with _world(team_chat=None) as w:
+        _create(w, w.owner, title="Ничья", deadline=_end_of(date(2026, 10, 6)))
+        w.sent.clear()
+        with H.frozen_time(at=_utc(18, 0)):
+            assert tn.run_scheduled(w.s)["due"] == 0 and not w.sent, "нет рабочего чата — в ленту бота не пишем"
+
+
+def test_task_created_inside_reminder_window_is_not_nagged_at_once():
+    with _world() as w:
+        with H.frozen_time(at=_utc(15, 0)):
+            assert tn.run_scheduled(w.s)["due"] == 0
+        with H.frozen_time(at=_utc(15, 30)):
+            _create(w, w.owner, title="Только что завели", assignee_id=str(w.valya.id),
+                    deadline=_end_of(date(2026, 10, 5)))
+            w.sent.clear()
+        with H.frozen_time(at=_utc(15, 40)):
+            assert tn.run_scheduled(w.s)["due"] == 0 and not w.sent, \
+                "задача заведена минуту назад — «срок сегодня» человек уже видел в сообщении о ней"
+
+
+def test_deadline_reminders_wait_while_bot_is_off():
+    with _world(enabled=False) as w:
+        _create(w, w.owner, title="Отчёт", assignee_id=str(w.valya.id), deadline=_end_of(date(2026, 10, 6)))
+        with H.frozen_time(at=_utc(18, 0)):
+            assert tn.run_scheduled(w.s) == {"enabled": False, "digests": 0, "weekly": 0, "due": 0} and not w.sent
+            assert not w.s.exec(select(AdminTaskNotifyLog)).all(), "выключенный бот не должен «тратить» отметки"
+            settings.TASKS_BOT_ENABLED = True
+            assert tn.run_scheduled(w.s)["due"] == 1 and len(_to(w, w.valya)) == 1, \
+                "включили бота в тот же вечер — напоминание должно прийти"
+
+
+def test_morning_run_sends_no_deadline_reminders():
+    with _world() as w:
+        _create(w, w.owner, title="На сегодня", assignee_id=str(w.valya.id), deadline=_end_of(date(2026, 10, 5)))
+        _create(w, w.owner, title="На завтра", assignee_id=str(w.valya.id), deadline=_end_of(date(2026, 10, 6)))
+        w.sent.clear()
+        res = tn.run_scheduled(w.s)       # 10:00 — время утренней сводки
+        assert res["digests"] == 1 and res["due"] == 0 and len(_to(w, w.valya)) == 1
 
 
 def test_schedule_step_is_wired_and_cannot_break_reminders():

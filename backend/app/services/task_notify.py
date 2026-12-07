@@ -16,8 +16,9 @@
   * каждое сообщение о задаче начинается с «Задача №N» — по этому номеру ответ
     на сообщение бота становится комментарием (services/task_bot.py);
   * по расписанию (ручка /telegram/send-reminders, каждые 10 минут): утренняя
-    сводка каждому и итоги недели по понедельникам. Что уже отправлено —
-    AdminTaskNotifyLog, второй раз не уйдёт.
+    сводка каждому, итоги недели по понедельникам и напоминания о сроке —
+    накануне вечером («срок завтра») и в день срока днём («срок сегодня, а
+    задача открыта»). Что уже отправлено — AdminTaskNotifyLog, второй раз не уйдёт.
 
 Этот модуль только СОБИРАЕТ сообщения (plan_*) и отдаёт их списком; отправка —
 deliver(). Так ручки сайта отвечают сразу, а Telegram ждёт в фоне.
@@ -66,6 +67,16 @@ class TaskError(ValueError):
     """Задачу нельзя сохранить в таком виде; текст — для человека."""
 DIGEST_FROM_HOUR, DIGEST_TO_HOUR = 9, 12   # утренняя сводка — с 09:00 до 12:00 по Батуми
 DIGEST_MAX_LINES = 15
+
+# Напоминания о сроке (владелец 07.12: «пусть бот напоминает о приближающемся
+# дедлайне»). Вид → (с какого часа по Батуми, за сколько дней до срока).
+#   eve — накануне вечером: «срок завтра»;
+#   day — в день срока днём: «срок сегодня, а задача ещё открыта».
+# Просроченное каждое утро стоит первым в утренней сводке — отдельно не шлём.
+DUE_KINDS = {"eve": (18, 1), "day": (15, 0)}
+DUE_WINDOW_HOURS = 3      # если сервер в нужный час лежал — догоняем в течение трёх часов
+DUE_MAX_LINES = 12
+SEED_POSITIONS = ("Старший администратор", "Администратор", "Каталог специалистов")
 
 
 # ── Включено ли и куда писать ────────────────────────────────────────────────
@@ -405,11 +416,17 @@ def backfill_numbers(session: Session) -> int:
     return len(rows)
 
 
-def seed_positions(session: Session) -> Optional[StaffPosition]:
-    """Один раз заводим должность «Администратор» — из тех, кто записан
-    администратором работающего центра. Дальше владелец правит сам."""
+def seed_positions(session: Session) -> list[StaffPosition]:
+    """Один раз заводим должности (владелец 07.12: «Валя — старший администратор,
+    пока одна, но будут помощники; Ира Межевец — как администратор, но только по
+    каталогу специалистов и анкетам»):
+      «Старший администратор» и «Администратор» — те, кто записан
+        администратором работающего центра. Пока человек один, он стоит в обеих:
+        придёт помощник — его добавят в «Администратора», и обычные задачи сразу его;
+      «Каталог специалистов» — пустая: человека вписывают на сайте.
+    Дальше владелец правит сам; если должности уже есть — ничего не трогаем."""
     if session.exec(select(StaffPosition)).first() is not None:
-        return None
+        return []
     from app.models.location import Location
     from app.services.location_dates import location_closure_reason
     today = now_local().date()
@@ -420,10 +437,14 @@ def seed_positions(session: Session) -> Optional[StaffPosition]:
         for uid in (loc.staff_ids or []):
             if is_team_member(user_by_id(session, uid)) and str(uid) not in ids:
                 ids.append(str(uid))
-    pos = StaffPosition(title="Администратор", holder_ids=ids)
-    session.add(pos)
+    made = []
+    for order, title in enumerate(SEED_POSITIONS):
+        pos = StaffPosition(title=title, sort_order=order,
+                            holder_ids=[] if title == "Каталог специалистов" else list(ids))
+        session.add(pos)
+        made.append(pos)
     session.commit()
-    return pos
+    return made
 
 
 # ── Изменение статуса (одно место для сайта и бота) ──────────────────────────
@@ -894,31 +915,123 @@ def weekly_text(session: Session, today: date) -> Optional[str]:
     return "\n".join(lines)
 
 
+# ── Напоминания о сроке ──────────────────────────────────────────────────────
+
+# вид → (одна задача лично, несколько лично, одна в чат, несколько в чат)
+_DUE_WORDS = {
+    "eve": ("срок завтра", "Срок завтра", "СРОК ЗАВТРА", "СРОК ЗАВТРА"),
+    "day": ("срок сегодня, задача ещё открыта", "Срок сегодня — ещё открыты",
+            "СРОК СЕГОДНЯ, ЕЩЁ ОТКРЫТА", "СРОК СЕГОДНЯ, ЕЩЁ ОТКРЫТЫ"),
+}
+
+
+def due_tasks(open_tasks: list[AdminTask], kind: str, today: date) -> list[AdminTask]:
+    """Открытые задачи, о сроке которых пора напомнить."""
+    target = today + timedelta(days=DUE_KINDS[kind][1])
+    # ежедневные не трогаем: у них срок каждый день, и каждое утро они стоят в
+    # сводке — напоминание о них превратилось бы в ежедневный шум
+    out = [t for t in open_tasks
+           if t.status != "DONE" and deadline_day(t) == target and recurrence_of(t) != "daily"]
+    return sorted(out, key=lambda t: (0 if t.priority == "HIGH" else 1, t.number or 0))
+
+
+def _due_list(tasks: list[AdminTask], today: date, with_who: bool) -> list[str]:
+    rows = [line(t, today, with_who=with_who) for t in tasks[:DUE_MAX_LINES]]
+    if len(tasks) > DUE_MAX_LINES:
+        rows.append(f"…и ещё {len(tasks) - DUE_MAX_LINES}")
+    return rows
+
+
+def due_personal(tasks: list[AdminTask], kind: str, today: date) -> tuple[str, Optional[dict]]:
+    """Напоминание человеку. Одна задача — карточкой с кнопками (на неё можно
+    ответить комментарием), несколько — одним списком, а не пачкой сообщений."""
+    small, title = _DUE_WORDS[kind][:2]
+    if len(tasks) == 1:
+        return card(tasks[0], head("⏰", tasks[0], f"напоминание: {small}")), markup(tasks[0])
+    text = "\n".join([f"⏰ <b>{title}</b> · задач: {len(tasks)}", *_due_list(tasks, today, False),
+                      "", "Список с кнопками — /tasks"])
+    return text, None
+
+
+def due_team(session: Session, tasks: list[AdminTask], kind: str, today: date) -> tuple[str, Optional[dict]]:
+    """Напоминание в рабочий чат — о задачах, про которые лично написать некому."""
+    big_one, big_many = _DUE_WORDS[kind][2:]
+    if len(tasks) == 1:
+        nobody = not responsible(session, tasks[0])
+        return team_card(tasks[0], "⏰", f"{big_one} — кто возьмёт?" if nobody else big_one), markup(tasks[0])
+    text = "\n".join([f"⏰ <b>ЗАДАЧИ · {big_many}</b>",
+                      "<blockquote>" + "\n".join(_due_list(tasks, today, True)) + "</blockquote>",
+                      TEAM_TAG])
+    return text, None
+
+
+def plan_due(session: Session, kind: str, today: date, open_tasks: list[AdminTask]) -> list[Out]:
+    """Напоминания одного вида за сегодня: каждому — одно сообщение о его задачах,
+    в рабочий чат — одно о задачах, до хозяина которых бот дотянуться не может
+    (исполнителя нет или у него не подключён Telegram).
+
+    Отметку «на сегодня напомнили» ставим всем сразу, даже тем, кому писать не о
+    чем: иначе задача, заведённая через час с сегодняшним сроком, тут же вернулась
+    бы напоминанием — следом за сообщением «новая задача»."""
+    stamp = today.isoformat()
+    mine: dict = {}
+    for_team: list[AdminTask] = []
+    for t in due_tasks(open_tasks, kind, today):
+        reachable = [u for u in responsible(session, t) if tg_ready(u)]
+        for u in reachable:
+            mine.setdefault(u.id, []).append(t)
+        if not reachable:
+            for_team.append(t)
+    outs: list[Out] = []
+    for user in team(session):
+        if not once(session, f"due:{kind}:{user.id}:{stamp}"):
+            continue
+        tasks = mine.get(user.id) or []
+        if tasks and tg_ready(user):
+            text, kb = due_personal(tasks, kind, today)
+            outs.append(Out(str(user.telegram_id).strip(), text, kb))
+    chat = team_chat_id()
+    if chat and once(session, f"due:{kind}:team:{stamp}") and for_team:
+        text, kb = due_team(session, for_team, kind, today)
+        outs.append(Out(chat, text, kb))
+    return outs
+
+
 def run_scheduled(session: Session) -> dict:
-    """Вызывается каждые 10 минут. Шлёт утреннюю сводку (каждому — раз в день) и
-    итоги недели (в общий чат — раз в понедельник)."""
-    result = {"enabled": enabled(), "digests": 0, "weekly": 0}
+    """Вызывается каждые 10 минут. Шлёт утреннюю сводку (каждому — раз в день),
+    итоги недели (в общий чат — раз в понедельник) и напоминания о сроке
+    (накануне вечером и в день срока днём — по разу)."""
+    result = {"enabled": enabled(), "digests": 0, "weekly": 0, "due": 0}
     if not enabled():
         return result
     now = now_local()
-    if not (DIGEST_FROM_HOUR <= now.hour < DIGEST_TO_HOUR):
-        return result
     today = now.date()
     open_tasks = list_open(session)
     outs: list[Out] = []
-    for user in team(session):
-        if not tg_ready(user):
-            continue
-        mine_pos = position_ids_of(session, user)
-        text = digest_text([t for t in open_tasks if is_mine(t, user, mine_pos)], today)
-        if text and once(session, f"digest:{user.id}:{today.isoformat()}"):
-            outs.append(Out(str(user.telegram_id), text, None))
-            result["digests"] += 1
-    chat = team_chat_id()
-    if chat and today.weekday() == 0:
-        text = weekly_text(session, today)
-        if text and once(session, f"weekly:{today.isoformat()}"):
-            outs.append(Out(chat, text, None))
-            result["weekly"] = 1
+    if DIGEST_FROM_HOUR <= now.hour < DIGEST_TO_HOUR:
+        for user in team(session):
+            if not tg_ready(user):
+                continue
+            mine_pos = position_ids_of(session, user)
+            text = digest_text([t for t in open_tasks if is_mine(t, user, mine_pos)], today)
+            if text and once(session, f"digest:{user.id}:{today.isoformat()}"):
+                outs.append(Out(str(user.telegram_id).strip(), text, None))
+                result["digests"] += 1
+        chat = team_chat_id()
+        if chat and today.weekday() == 0:
+            text = weekly_text(session, today)
+            if text and once(session, f"weekly:{today.isoformat()}"):
+                outs.append(Out(chat, text, None))
+                result["weekly"] = 1
+    for kind, (from_hour, _) in DUE_KINDS.items():
+        if from_hour <= now.hour < from_hour + DUE_WINDOW_HOURS:
+            try:
+                due = plan_due(session, kind, today, open_tasks)
+            except Exception:       # сбой напоминаний не должен съесть уже собранную сводку
+                logger.exception("[tasks:tg] напоминания о сроке (%s) не собрались", kind)
+                session.rollback()
+                due = []
+            outs += due
+            result["due"] += len(due)
     deliver(outs)
     return result
