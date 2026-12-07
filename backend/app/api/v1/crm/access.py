@@ -27,6 +27,10 @@ def apply_for_crm_access(
 
     # Auto-approve for owner and senior_admin
     if current_user.role in ("owner", "senior_admin"):
+        if current_status != "active":
+            # Обычному администратору доступ к кабинету специалиста дают по заявке.
+            from app.services import senior_watch
+            senior_watch.mark(current_user, "открыл(а) себе кабинет специалиста без заявки")
         crm_data["access_status"] = "active"
         crm_data["access_expires_at"] = (now + timedelta(days=365 * 10)).isoformat()
         crm_data["access_granted_by"] = "auto"
@@ -276,6 +280,8 @@ def approve_crm_access(
 
     now = datetime.now()
     expires_at = now + timedelta(days=days)
+    from app.services import senior_watch
+    senior_watch.mark(current_user, f"одобрен доступ к кабинету специалиста на {days} дн.", client=target_user)
 
     crm_data = dict(target_user.crm_data or {})
     crm_data["access_status"] = "active"
@@ -331,6 +337,8 @@ def reject_crm_access(
     if not target_user:
         raise HTTPException(404, "Пользователь не найден")
 
+    from app.services import senior_watch
+    senior_watch.mark(current_user, "отклонена заявка на доступ к кабинету специалиста", client=target_user)
     crm_data = dict(target_user.crm_data or {})
     crm_data["access_status"] = "rejected"
     crm_data["rejected_by"] = str(current_user.id)

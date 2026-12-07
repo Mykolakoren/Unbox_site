@@ -435,7 +435,20 @@ def send_reminders_endpoint(
         session.rollback()
         team_tasks = {"enabled": True, "error": True}
 
+    # 07.12: сообщения владельцу о действиях «сверх прав администратора», которые
+    # не ушли сразу (Telegram был недоступен). Свой try — как у задач.
+    owner_alerts = owner_alerts_waiting = 0
+    try:
+        from app.services import senior_watch
+        owner_alerts = senior_watch.deliver_pending(session)
+        owner_alerts_waiting = senior_watch.waiting(session)   # не ушло дольше часа — видно в журнале
+    except Exception:
+        logger.exception("[tg:owner-alerts] step failed")
+        session.rollback()
+
     return {
+        "owner_alerts": owner_alerts,
+        "owner_alerts_waiting": owner_alerts_waiting,
         "team_tasks": team_tasks,
         "day_reminders": day_reminders,
         "end_reminders": end_reminders,

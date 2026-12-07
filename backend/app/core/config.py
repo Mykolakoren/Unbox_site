@@ -61,6 +61,9 @@ class Settings(BaseSettings):
     # Выключатель на случай, если бот начнёт мешать: false — задачи работают
     # как раньше, бот о них молчит (кнопки и команды тоже выключаются).
     TASKS_BOT_ENABLED: bool = True
+    # 07.12: сообщения владельцу о действиях «сверх прав администратора»
+    # (services/senior_watch.py). false — в историю клиента пишем, владельцу не шлём.
+    OWNER_ALERTS_ENABLED: bool = True
     # Owner-only chat (Микола). Daily summary posts here instead of the
     # busy admin group so the founder gets the once-a-day money/hours
     # roll-up without the per-event noise. If unset, daily summary

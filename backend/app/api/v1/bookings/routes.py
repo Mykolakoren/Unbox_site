@@ -18,6 +18,7 @@ from app.models.user import User
 from app.services.google_calendar import gcal_service
 from app.services.timeline import timeline_service
 from app.services import subscription_pool
+from app.services import senior_watch
 from app.services import wallet
 from app.services.booking import check_availability, find_re_rent_conflicts
 from app.services.email import email_service
@@ -1457,7 +1458,8 @@ def backdate_limit_hours(role: Optional[str]) -> float:
 
 
 def _assert_start_not_past(booking_date: datetime, start_time: str, role: Optional[str] = None,
-                           is_admin: Optional[bool] = None) -> None:
+                           is_admin: Optional[bool] = None, actor: Optional[User] = None,
+                           client_ref=None) -> None:
     """Reject bookings whose start is already in the past.
 
     Окно «задним числом» — по роли (backdate_limit_hours): админ 12 ч, старший
@@ -1488,6 +1490,10 @@ def _assert_start_not_past(booking_date: datetime, start_time: str, role: Option
                 status_code=400,
                 detail=f"Задним числом можно бронировать не более чем на {span} назад.",
             )
+        if actor is not None and diff_h < -BACKDATE_HOURS["admin"]:
+            # Дальше 12 часов назад бронь ставит только старший администратор.
+            senior_watch.mark(actor, f"бронь задним числом дальше 12 часов: начало {base:%d.%m.%Y %H:%M}, "
+                              f"это {abs(diff_h):.0f} ч назад", client_ref=client_ref)
 
 
 # ─── GET endpoints ────────────────────────────────────────────────────────────
@@ -2294,6 +2300,7 @@ def create_booking(
         # Reject past-dated starts — окно по роли (backdate_limit_hours).
         _assert_start_not_past(
             booking_in.date, booking_in.start_time, role=current_user.role,
+            actor=current_user, client_ref=booking_owner.id,
         )
 
         is_available, reason = check_availability(
@@ -3020,7 +3027,8 @@ def create_multi_slot_booking(
     # and end up with conflicting bookings (audit found this race).
     conflicts = []
     for s, d in parsed_slots:
-        _assert_start_not_past(d, s.start_time, role=current_user.role)
+        _assert_start_not_past(d, s.start_time, role=current_user.role,
+                               actor=current_user, client_ref=booking_owner.id)
         available, reason = check_availability(
             session=session,
             resource_id=s.resource_id,
@@ -3642,7 +3650,8 @@ def create_recurring_booking(
     conflicts = []
     create_dates = dates[1:] if anchor_booking else dates
     for d in create_dates:
-        _assert_start_not_past(d, data.start_time, role=current_user.role)
+        _assert_start_not_past(d, data.start_time, role=current_user.role,
+                               actor=current_user, client_ref=booking_owner.id)
         available, reason = check_availability(
             session=session,
             resource_id=data.resource_id,
@@ -4370,7 +4379,8 @@ def extend_recurring_series(
     # 12.10 (аудит путей): новые даты — по правилам новой брони. Давно закончившаяся
     # серия иначе продлевалась в прошлое (без окна «задним числом»).
     for d in new_dates:
-        _assert_start_not_past(d, template.start_time, role=current_user.role)
+        _assert_start_not_past(d, template.start_time, role=current_user.role,
+                               actor=current_user, client_ref=template.user_uuid or template.user_id)
 
     _ext_created: list = []
     # Conflict check first — atomic create. lock_rows — как у создания серии:
@@ -5001,6 +5011,8 @@ def cancel_booking(
                 status_code=403,
                 detail="Прошедшую бронь менять нельзя — удалить её может только старший администратор или владелец",
             )
+        senior_watch.mark(current_user, f"отмена прошедшей брони: {booking.date:%d.%m.%Y} {booking.start_time}, "
+                          f"{booking.resource_id}", client_ref=booking.user_uuid or booking.user_id)
 
     # ── Time-based cancellation policy (>24h check) ──
     # Use Tbilisi-aware start vs UTC-aware now — booking.start_time is
@@ -5470,7 +5482,8 @@ def reschedule_booking(
     # переносом с далёкой даты на ближайшие часы. Бронь, которая уже стоит в
     # ближайших часах (поздний бесплатный перенос абонемента), этим не задеваем.
     if not (new_date.date() == booking.date.date() and data.new_start_time == booking.start_time):
-        _assert_start_not_past(new_date, data.new_start_time, role=current_user.role)
+        _assert_start_not_past(new_date, data.new_start_time, role=current_user.role,
+                               actor=current_user, client_ref=booking.user_uuid or booking.user_id)
         if current_user.role not in ADMIN_ROLES:
             from app.services.booking_policy import HOT_MOVE_REFUSAL, is_hot_start, start_tb_of
             try:
@@ -6139,6 +6152,10 @@ def trim_booking(
             status_code=403,
             detail="Прошедшую бронь менять нельзя — удалить её может только старший администратор или владелец",
         )
+    if _is_past(booking):
+        senior_watch.mark(current_user, f"из прошедшей брони вырезана часть времени: {booking.date:%d.%m.%Y} "
+                          f"{booking.start_time}, {booking.resource_id}",
+                          client_ref=booking.user_uuid or booking.user_id)
 
     # ── 24h late gate (same message as cancel_booking) ──
     hours_until = _booking_hours_until_start(booking)

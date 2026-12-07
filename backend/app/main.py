@@ -72,6 +72,11 @@ async def _uploads_nosniff(request, call_next):
         response.headers["X-Content-Type-Options"] = "nosniff"
     return response
 
+# 07.12: надзор за действиями «сверх прав администратора» — запись в историю
+# клиента и сообщение владельцу после успешного запроса (services/senior_watch.py).
+from .services import senior_watch as _senior_watch  # noqa: E402
+app.middleware("http")(_senior_watch.http_middleware)
+
 # CORS Middleware (Allow Frontend to connect)
 app.add_middleware(
     CORSMiddleware,

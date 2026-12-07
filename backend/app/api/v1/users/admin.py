@@ -15,6 +15,8 @@ router = APIRouter()
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
+from app.services import senior_watch
+
 _STAFF_RANK = {"owner": 3, "senior_admin": 2, "admin": 1}
 
 
@@ -104,6 +106,8 @@ def archive_user(
     if current_user.role == "admin" and user.role in ("senior_admin", "admin"):
         raise HTTPException(status_code=403, detail="Недостаточно прав для архивации администратора")
     _forbid_peer_target(current_user, user)
+    if user.role in _STAFF_RANK and user.archived_at is None:
+        senior_watch.mark(current_user, "отправил(а) в архив аккаунт сотрудника", client=user)
 
     if user.archived_at is not None:
         return user  # already archived, idempotent
@@ -130,6 +134,8 @@ def unarchive_user(
     _forbid_peer_target(current_user, user)
     if user.archived_at is None:
         return user  # not archived, idempotent
+    if user.role in _STAFF_RANK:
+        senior_watch.mark(current_user, "вернул(а) из архива аккаунт сотрудника", client=user)
     user.archived_at = None
     user.archived_by_id = None
     user.archived_reason = None
@@ -267,6 +273,16 @@ def update_user(
           and (_changed_sensitive or {"name", "phone", "email", "avatar_url", "is_admin"} & set(_sent))):
         # Служебные пометки (теги, задачи, контакты, статус) коллеге ставить можно.
         raise HTTPException(403, "Профиль сотрудника вашего уровня или выше меняет только владелец")
+    elif (user.id != current_user.id and user.role in _RANK
+          and (_changed_sensitive or {"name", "phone", "email", "avatar_url", "is_admin"} & set(_sent))):
+        # Обычный администратор профиль сотрудника не меняет вовсе. Отмечаем то,
+        # что действительно поменялось: форма присылает и нетронутые поля.
+        _staff_changed = _changed_sensitive | {
+            k for k in {"name", "phone", "email", "avatar_url", "is_admin"} & set(_sent)
+            if (_sent.get(k) or None) != (getattr(user, k, None) or None)}
+        if _staff_changed:
+            senior_watch.mark(current_user, "правка профиля сотрудника: " + ", ".join(sorted(_staff_changed)),
+                              client=user)
 
     # Один Telegram — один аккаунт (вход через Telegram ищет по нему).
     if _sent.get("telegram_id"):
@@ -298,6 +314,8 @@ def update_user(
                     status_code=403,
                     detail="Старший администратор не может менять роль Владельца или другого Старшего администратора",
                 )
+            if target_role != current_role_db:
+                senior_watch.mark(current_user, f"смена роли: {current_role_db} → {target_role}", client=user)
         else:
             raise HTTPException(status_code=403, detail="Not authorized to change roles")
 
@@ -326,10 +344,15 @@ def update_user(
         )
     # Цены клиента (скидка, тип цен, личная ставка) — только с правом и в
     # границах, с записью в историю (ревизия 03.10, см. _pricing_changes).
+    if _new_balance is not None and abs(float(_new_balance) - float(user.balance or 0)) >= 0.005:
+        senior_watch.mark(current_user, f"баланс клиента изменён через карточку: "
+                          f"{senior_watch.num(user.balance)} → {senior_watch.num(_new_balance)} ₾", client=user)
     _validate_pricing_fields(user_data)
     _price_changes = _pricing_changes(user, user_data)
     if _price_changes and not deps.has_permission(current_user, "subscriptions.set_discount"):
         raise HTTPException(status_code=403, detail=PRICING_DENIED_DETAIL)
+    if _price_changes:
+        senior_watch.mark(current_user, "цены клиента: " + _pricing_change_reason(_price_changes), client=user)
     _old_percent = int(user.personal_discount_percent or 0)
     # Абонемент и кредитный лимит через общий PATCH — только с правом и всегда
     # с записью в журнал (аудит 23.10: админ мог тихо дописать часы или снять
@@ -380,6 +403,11 @@ def update_user(
             _audit.append("абонемент " + ("снят" if _old_sub else "выдан") + " целиком через правку профиля")
         if str(_sp.get(_old_sub, "expiry_date") or "") != str(_sp.get(_new_sub, "expiry_date") or ""):
             _audit.append(f"абонемент срок: {str(_sp.get(_old_sub, 'expiry_date') or '—')[:10]} → {str(_sp.get(_new_sub, 'expiry_date') or '—')[:10]}")
+    # Абонемент целиком и всё, кроме срока, через карточку меняет только старший
+    # (обычному админу выше — отказ или только срок).
+    _sub_senior = [a for a in _audit if a.startswith(("абонемент: ", "абонемент снят", "абонемент выдан"))]
+    if _sub_senior:
+        senior_watch.mark(current_user, "правка абонемента через карточку — " + "; ".join(_sub_senior), client=user)
     if "telegram_id" in user_data and (user_data.get("telegram_id") or "") != (user.telegram_id or ""):
         _audit.append(f"Telegram: {user.telegram_id or '—'} → {user_data.get('telegram_id') or '—'}")
     for key, value in user_data.items():
@@ -501,6 +529,16 @@ def toggle_subscription_freeze(
     try:
         if not is_frozen:
             new_sub = subscription_perks.start_freeze(user.subscription, now, days=days, override=override)
+            if override and days is not None:
+                # Сверх лимита тарифа паузу ставит только старший (обычному админу — отказ).
+                try:
+                    _left = (subscription_perks.freeze_days_total(user.subscription)
+                             - subscription_perks.freeze_days_used(user.subscription))
+                    if float(days) > _left + 0.001:
+                        senior_watch.mark(current_user, f"пауза абонемента сверх лимита тарифа: {senior_watch.num(days)} дн. "
+                                          f"при остатке {senior_watch.num(max(_left, 0))} дн.", client=user)
+                except Exception:
+                    pass
             meta.update(granted_days=subscription_pool.get(new_sub, "frozen_days_granted"),
                         frozen_until=subscription_pool.get(new_sub, "frozen_until"),
                         override=bool(days is not None and override))
@@ -574,6 +612,9 @@ def update_personal_discount(
         raise HTTPException(status_code=400, detail="percent must be between 0 and 100")
 
     old_percent = user.personal_discount_percent
+    if int(old_percent or 0) != percent:
+        senior_watch.mark(current_user, f"личная скидка: {int(old_percent or 0)}% → {percent}%. Причина: {reason}",
+                          client=user)
 
     log_entry = {
         "id": f"log-{int(datetime.now().timestamp())}",
@@ -719,6 +760,9 @@ def correct_user_balance(
 
     old_balance = float(user.balance or 0)
     delta = round(new_balance - old_balance, 2)
+    if abs(delta) >= 0.01:
+        senior_watch.mark(current_user, f"корректировка баланса: {old_balance:.2f} → {new_balance:.2f} ₾ "
+                          f"({delta:+.2f}). Причина: {reason}", client=user)
     if abs(delta) < 0.01:
         raise HTTPException(status_code=400, detail="Новое значение совпадает с текущим балансом")
 
@@ -803,6 +847,7 @@ def change_user_password(
             )
     else:
         raise HTTPException(status_code=403, detail="Not authorized to change passwords")
+    senior_watch.mark(current_user, "сменил(а) пароль пользователю", client=user)
 
     user.hashed_password = get_password_hash(new_password)
     user.updated_at = datetime.now()
@@ -865,6 +910,13 @@ def update_permissions(
     else:  # owner
         final_permissions = permissions
 
+    _was, _now = set(user.permissions or []), set(final_permissions)
+    if _was != _now:
+        senior_watch.mark(current_user, "изменение прав доступа: "
+                          + "; ".join(x for x in (
+                              "выдано — " + ", ".join(sorted(_now - _was)) if _now - _was else "",
+                              "снято — " + ", ".join(sorted(_was - _now)) if _was - _now else "") if x),
+                          client=user)
     user.permissions = final_permissions
     user.updated_at = datetime.now()
     session.add(user)
@@ -1061,6 +1113,7 @@ def change_user_email(
     _forbid_peer_target(current_user, user)
     old_email = user.email
     new_email = (payload.new_email or "").strip().lower()
+    senior_watch.mark(current_user, f"смена почты (входа): {old_email} → {new_email}", client=user, link=new_email)
 
     if not new_email:
         raise HTTPException(400, "Новый email не может быть пустым")
@@ -1163,6 +1216,8 @@ def merge_users(
     if src.id == tgt.id:
         raise HTTPException(400, "Нельзя слить аккаунт сам с собой")
     _forbid_peer_target(current_user, src, tgt)
+    senior_watch.mark(current_user, f"склейка аккаунтов: {src.name or src.email} ({src.email}) влит(а) в "
+                      f"{tgt.name or tgt.email} ({tgt.email})", client=tgt)
     if current_user.role != "owner":
         # Склейка переносит CRM психолога (клиенты, сессии, заметки) — то же,
         # что restore-crm-data, а его делает только владелец.

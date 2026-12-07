@@ -104,6 +104,11 @@ def create_bonus(
 
     # Auto-approve for senior/owner
     status = "active" if is_senior_or_owner else "pending"
+    if is_senior_or_owner:
+        # Обычному администратору бонус начисляется «на подтверждение».
+        from app.services import senior_watch
+        senior_watch.mark(current_user, f"бонус начислен сразу, без подтверждения: {senior_watch.num(data.quantity)} × {data.type}. "
+                          f"Основание: {data.description}", client=target)
 
     expires_at = None
     if data.expires_days:
@@ -174,6 +179,8 @@ def create_bulk_bonus(
 
     if not users:
         raise HTTPException(400, "No target users found")
+    from app.services import senior_watch
+    senior_watch.mark(current_user, f"массовое начисление бонусов: {len(users)} чел.")
 
     bulk_id = str(uuid4())
     expires_at = None
@@ -235,6 +242,9 @@ def approve_bonus(
         raise HTTPException(404, "Bonus not found")
     if bonus.status != "pending":
         raise HTTPException(400, f"Cannot approve bonus with status '{bonus.status}'")
+    from app.services import senior_watch
+    senior_watch.mark(current_user, f"подтверждён бонус: {senior_watch.num(bonus.quantity)} × {bonus.type} "
+                      f"(запросил(а) {bonus.granted_by_name or '—'})", client_ref=bonus.user_id)
 
     bonus.status = "active"
     bonus.approved_by_id = str(current_user.id)
@@ -277,6 +287,9 @@ def reject_bonus(
         raise HTTPException(404, "Bonus not found")
     if bonus.status != "pending":
         raise HTTPException(400, f"Cannot reject bonus with status '{bonus.status}'")
+    from app.services import senior_watch
+    senior_watch.mark(current_user, f"отклонён бонус: {senior_watch.num(bonus.quantity)} × {bonus.type} "
+                      f"(запросил(а) {bonus.granted_by_name or '—'})", client_ref=bonus.user_id)
 
     bonus.status = "rejected"
     bonus.reject_reason = payload.get("reason", "")

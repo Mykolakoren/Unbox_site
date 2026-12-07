@@ -48,6 +48,10 @@ def create_location(
         raise HTTPException(status_code=400, detail="Location with this ID already exists")
     
     db_obj = Location.model_validate(location)
+    # Право «добавлять филиалы» по таблице прав есть только у старшего, но сервер
+    # пускает сюда любого администратора — поэтому отмечаем всех, кроме владельца.
+    from app.services import senior_watch
+    senior_watch.mark(current_user, f"добавлен филиал «{db_obj.name}» ({db_obj.id})")
     session.add(db_obj)
     session.commit()
     session.refresh(db_obj)
@@ -66,6 +70,16 @@ def update_location(
         raise HTTPException(status_code=404, detail="Location not found")
     
     location_data = location_in.model_dump(exclude_unset=True)
+    # Показ на сайте и даты работы решают, принимает ли филиал брони, — такие
+    # правки владелец должен видеть. (Список администраторов филиала, staff_ids,
+    # через сайт не меняется вовсе: его нет в LocationUpdate.)
+    _labels = {"is_active": "показ на сайте", "open_from": "работает с", "open_until": "работает по",
+               "name": "название", "address": "адрес"}
+    _loc_changed = [k for k, v in location_data.items() if getattr(db_location, k, None) != v]
+    if _loc_changed:
+        from app.services import senior_watch
+        senior_watch.mark(current_user, f"изменён филиал «{db_location.name}»: "
+                          + ", ".join(sorted(_labels.get(k, k) for k in _loc_changed)))
     db_location.sqlmodel_update(location_data)
     
     session.add(db_location)

@@ -30,6 +30,8 @@ POSITION_MANAGERS = {"owner", "senior_admin"}
 def _require_position_manager(user: User) -> None:
     if user.role not in POSITION_MANAGERS:
         raise HTTPException(403, "Должности меняют владелец и старший администратор")
+    from app.services import senior_watch
+    senior_watch.mark(user, "изменены должности в задачах команды")
 
 
 def _clean_holders(session: Session, raw_ids: List[str]) -> List[str]:

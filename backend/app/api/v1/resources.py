@@ -63,6 +63,8 @@ def create_resource(
         raise HTTPException(status_code=400, detail="Resource with this ID already exists")
 
     db_obj = Resource.model_validate(resource)
+    from app.services import senior_watch
+    senior_watch.mark(current_user, f"добавлен кабинет «{db_obj.name}» ({db_obj.id}), цена {senior_watch.num(db_obj.hourly_rate)} ₾/ч")
     session.add(db_obj)
     session.commit()
     session.refresh(db_obj)
@@ -85,6 +87,15 @@ def update_resource(
         raise HTTPException(status_code=404, detail="Resource not found")
 
     resource_data = resource_in.model_dump(exclude_unset=True)
+    _price_notes = [
+        f"{label} {getattr(db_resource, key) if getattr(db_resource, key) is not None else '—'} → "
+        f"{resource_data[key] if resource_data[key] is not None else 'убрана'}{' ₾/ч' if resource_data[key] is not None else ''}"
+        for key, label in (("hourly_rate", "цена"), ("group_rate", "цена группы"))
+        if key in resource_data and resource_data[key] != getattr(db_resource, key)
+    ]
+    if _price_notes:
+        from app.services import senior_watch
+        senior_watch.mark(current_user, f"изменена цена кабинета «{db_resource.name}»: " + "; ".join(_price_notes))
     for key, value in resource_data.items():
         setattr(db_resource, key, value)
 

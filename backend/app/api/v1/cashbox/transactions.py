@@ -625,6 +625,14 @@ def delete_transaction(
 
     if current_user.role not in ("owner", "senior_admin") and not is_today:
         raise HTTPException(403, "Удаление прошлых транзакций требует подтверждения старшего администратора")
+    if not is_today:
+        # Операцию прошлого дня обычный администратор удалить не может.
+        from app.services import senior_watch
+        senior_watch.mark(current_user, f"удалена операция кассы за {tx_date:%d.%m.%Y}: "
+                          f"{'приход' if tx.type == 'income' else 'расход'} {senior_watch.num(tx.amount)} {tx.currency or 'GEL'}"
+                          f" ({tx.payment_method or '—'})"
+                          f"{'; это пополнение снято с баланса клиента' if tx.credited_user_id else ''}. {tx.description or ''}",
+                          client_ref=tx.credited_user_id or tx.client_id)
 
     # If this transaction credited a user balance, reverse the credit.
     if tx.credited_user_id:
@@ -773,9 +781,11 @@ def create_balance_correction(
     expense = session.exec(exp_q).one()
     current_balance = float(income) - float(expense)
     diff = float(new_balance) - current_balance
-
     if abs(diff) < 0.01:
         return {"ok": True, "message": "Баланс уже соответствует", "diff": 0}
+    from app.services import senior_watch
+    senior_watch.mark(current_user, f"корректировка остатка кассы ({payment_method}): {current_balance:.2f} → "
+                      f"{float(new_balance):.2f} ({diff:+.2f}). Причина: {reason}")
 
     # Create correction transaction (with branch if specified)
     tx = CashboxTransaction(

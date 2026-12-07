@@ -12,7 +12,8 @@ from app.core.permissions import ADMIN_ROLES
 router = APIRouter()
 
 # События, которые видит только персонал (не сам клиент в своей истории).
-STAFF_ONLY_EVENT_TYPES = ("late_cancel_override",)
+# above_admin — «сверх прав администратора» (services/senior_watch.py), запись для владельца.
+STAFF_ONLY_EVENT_TYPES = ("late_cancel_override", "above_admin")
 
 @router.get("/", response_model=List[TimelineEventRead])
 def read_timeline_events(

@@ -69,7 +69,8 @@ export function TimelineList({ targetId, limit = 20, className }: TimelineListPr
                         {event.event_type === 'subscription_freeze' && 'Заморозка абонемента'}
                         {event.event_type === 'booking_cancelled' && 'Отмена бронирования'}
                         {event.event_type === 'admin_profile_change' && 'Правка профиля'}
-                        {!['role_change', 'discount_change', 'subscription_freeze', 'booking_cancelled', 'admin_profile_change'].includes(event.event_type) && event.event_type}
+                        {event.event_type === 'above_admin' && 'Сверх прав администратора'}
+                        {!['role_change', 'discount_change', 'subscription_freeze', 'booking_cancelled', 'admin_profile_change', 'above_admin'].includes(event.event_type) && event.event_type}
                     </div>
 
                     <div className="text-xs text-ink-80 mt-1">
@@ -91,6 +92,7 @@ function getEventColor(type: string): string {
         case 'discount_change': return 'bg-[var(--status-ok-fg)]';
         case 'subscription_freeze': return 'bg-[var(--status-info-fg)]';
         case 'booking_cancelled': return 'bg-[var(--status-danger-fg)]';
+        case 'above_admin': return 'bg-[var(--status-warn-fg)]';
         default: return 'bg-ink-40';
     }
 }

@@ -82,6 +82,17 @@ def update_exchange_rates(
             continue
         clean[code] = rate
     clean["GEL"] = 1.0  # always
+    from app.services import senior_watch
+    _old_rates = get_exchange_rates(session)
+    _rate_notes = [
+        (f"{code} {_old_rates[code]:.4g} → {clean[code]:.4g}" if code in _old_rates and code in clean
+         else f"{code} добавлена, курс {clean[code]:.4g}" if code in clean
+         else f"{code} убрана (была {_old_rates[code]:.4g})")
+        for code in sorted(set(_old_rates) | set(clean))
+        if code != "GEL" and abs(_old_rates.get(code, 0.0) - clean.get(code, 0.0)) > 1e-9
+    ]
+    if _rate_notes:
+        senior_watch.mark(current_user, "изменены курсы валют: " + ", ".join(_rate_notes))
 
     row = session.get(AppSetting, "exchange_rates")
     if row is None:

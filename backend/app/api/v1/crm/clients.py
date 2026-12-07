@@ -464,6 +464,9 @@ def delete_client(
     if permanent:
         if current_user.role not in ("owner", "senior_admin"):
             raise HTTPException(403, "Удалить карточку навсегда может только владелец или старший администратор")
+        from app.services import senior_watch
+        senior_watch.mark(current_user, "в своём кабинете специалиста удалил(а) карточку клиента навсегда "
+                          "(вместе с сессиями, оплатами и заметками)")
 
         for model in (TherapySession, TherapistPayment, TherapistNote):
             rows = session.exec(select(model).where(model.client_id == client_id)).all()

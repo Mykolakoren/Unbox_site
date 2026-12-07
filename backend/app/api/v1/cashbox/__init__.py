@@ -43,6 +43,8 @@ def require_category_manage(current_user: User = Depends(require_cashbox)) -> Us
     """Categories can only be created/edited by senior_admin or owner."""
     if current_user.role not in ("senior_admin", "owner"):
         raise HTTPException(403, "Управление категориями доступно только старшему админу или владельцу")
+    from app.services import senior_watch
+    senior_watch.mark(current_user, "изменены статьи (категории) кассы")
     return current_user
 
 
