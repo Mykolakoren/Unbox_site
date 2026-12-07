@@ -1175,3 +1175,16 @@ if __name__ == "__main__":
     print("СТОРОЖ team-tasks-bot: OK" if not failures
           else f"СТОРОЖ team-tasks-bot: УПАЛ ({failures}) — деплой НЕ выкатывать")
     sys.exit(1 if failures else 0)
+
+
+def test_task_screens_load_people_themselves():
+    """07.12: по ссылке из бота («Открыть на сайте») человек попадает на «Задачи»
+    сразу. Экран на компьютере не загружал сотрудников сам: исполнителя выбрать
+    было не из кого, а в «Должностях» вместо имён стояло «Сотрудник»."""
+    board = _src("src", "pages", "admin", "TasksBoard.tsx")
+    assert "if (users.length === 0) fetchUsers().catch(() => {});" in board, \
+        "экран задач на компьютере должен сам подгружать сотрудников"
+    assert "{!person ? allUsers.length > 0 && (" in board, \
+        "«не в команде задач» нельзя показывать, пока список сотрудников ещё грузится"
+    mobile = _src("src", "pages", "mobile", "admin", "MobileAdminTasks.tsx")
+    assert "if (!users || users.length === 0) fetchUsers().catch(() => {});" in mobile

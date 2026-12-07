@@ -57,7 +57,7 @@ const LABEL_OPTIONS = [
 
 export function AdminTasksBoard() {
     const { tasks, loading, error, fetchTasks, refreshTasks, addTask, updateTask, deleteTask, moveTask } = useAdminTaskStore();
-    const { users, currentUser } = useUserStore();
+    const { users, currentUser, fetchUsers } = useUserStore();
     // Администратор «только просмотр» задач не видит (решение 01.12) — в списках его нет.
     const admins = useMemo(
         () => users.filter(u => ['admin', 'senior_admin', 'owner'].includes(u.role || '') && !isViewOnlyStaff(u)),
@@ -94,6 +94,14 @@ export function AdminTasksBoard() {
     const [showArchive, setShowArchive] = useState(false);
     const [activeId, setActiveId] = useState<string | null>(null);
     const { confirm: askConfirm } = useConfirmDialog();
+
+    // Сотрудников подгружаем сами: по ссылке из бота («Открыть на сайте») человек
+    // попадает сюда сразу, минуя экраны, которые их загружают, — и без этого
+    // некого выбрать исполнителем, а в «Должностях» вместо имён пусто.
+    useEffect(() => {
+        if (users.length === 0) fetchUsers().catch(() => {});
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
 
     const [loadedOnce, setLoadedOnce] = useState(false);
     useEffect(() => {
@@ -1144,7 +1152,7 @@ function PositionsSheet({ positions, admins, allUsers, tasks, onClose, onChanged
                                         <div key={id} className="flex items-center justify-between gap-2 bg-gray-50 rounded-lg px-3 py-2">
                                             <div className="min-w-0">
                                                 <div className="text-sm font-medium text-ink truncate">{personName(id)}</div>
-                                                {!person ? (
+                                                {!person ? allUsers.length > 0 && (
                                                     <div className="text-xs text-[color:var(--status-danger-fg)]">
                                                         Сейчас не в команде задач (только просмотр или архив) — задачи должности не получает.
                                                     </div>
