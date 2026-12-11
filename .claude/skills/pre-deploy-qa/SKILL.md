@@ -15,9 +15,9 @@ Every deploy must pass this gate. Zero tolerance for broken routes and console e
 UnboxCRM Stack:
   Frontend:  React 19 + TypeScript + Vite + Zustand + TailwindCSS
   Backend:   Python FastAPI + SQLModel + PostgreSQL
-  Design:    Grid House (GH) — default. Legacy via ?design=off
-  Deploy:    rsync dist/ → 138.68.111.248 + PM2 restart
-  Branches:  Unbox Uni | Unbox One | Neo School
+  Design:    Grid House (GH)
+  Deploy:    фронт собирается локально и заливается по scp; бэкенд — вручную, по файлу, systemd unbox-api.service (pm2 не используется), см. docs/DEPLOY.md
+  Branches:  UNBOX 99 (Unbox One и Unbox Uni закрыты 29–30.11.2026)
 ```
 
 ## Execution Protocol
@@ -71,7 +71,6 @@ Verify Grid House tokens render correctly:
 1. Navigate to `/` (landing — always GH)
 2. `preview_eval`: check `document.fonts.check('16px "IBM Plex Sans"')` → should be true
 3. `preview_eval`: check computed styles of key elements against GH tokens
-4. Navigate with `?design=off` → verify legacy variant loads (no GH elements)
 
 → Token values and verification selectors: read `references/visual-matrix.md`
 
@@ -112,7 +111,6 @@ API HEALTH ............. {N/N endpoints alive}
 DESIGN SYSTEM .......... {PASS/FAIL}
   IBM Plex Sans loaded: {yes/no}
   GH tokens verified: {yes/no}
-  Legacy fallback: {yes/no}
 
 ═══════════════════════════════════════════
   VERDICT: {DEPLOY OK / BLOCKED — N critical issues}

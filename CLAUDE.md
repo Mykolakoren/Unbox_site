@@ -10,16 +10,15 @@
 > текущее состояние, что недавно менялось, открытые задачи из аудита и КРИТИЧНЫЕ нюансы деплоя
 > (прод-бэкенд разошёлся с git — деплоить бэк только хирургически, не `deploy.sh back`).
 >
-> 🆕 **[docs/AUDIT-2026-07-13.md](docs/AUDIT-2026-07-13.md)** — аудит надёжности и скорости.
-> 4 денежных бага закрыты (двойное списание, фантомный возврат), фронт ускорен.
-> **Закоммичено в `main`, но ещё НЕ задеплоено** — чек-лист деплоя в §4 того документа.
+> [docs/AUDIT-2026-07-13.md](docs/AUDIT-2026-07-13.md) — аудит надёжности и скорости:
+> 4 денежных бага закрыты (двойное списание, фантомный возврат), фронт ускорен. Выложено на прод 2026-07-14.
 
 ## Что это
 Fullstack CRM + система бронирования кабинетов для центра психологии Unbox (unbox.com.ge).
 - **Frontend**: React 19 + TypeScript + Vite + Zustand + TailwindCSS
 - **Backend**: Python FastAPI + SQLModel + PostgreSQL
 - **Хостинг**: DigitalOcean Droplet (138.68.111.248), Ubuntu + nginx, домен unbox.com.ge
-- **Деплой**: `./scripts/deploy.sh` (см. [docs/DEPLOY.md](docs/DEPLOY.md)). Vercel/Render НЕ используются.
+- **Деплой**: `./scripts/deploy.sh` выкладывает только фронт; бэкенд — вручную, по файлу (см. [docs/DEPLOY.md](docs/DEPLOY.md)). Vercel/Render не используются.
 - **Доступы (SSH-ключ, пароль БД, токены)**: локальный файл `.secrets.md` в корне — в `.gitignore`, в публичный репо не уходит.
 
 ## Структура
@@ -48,9 +47,9 @@ Fullstack CRM + система бронирования кабинетов дл�
 
 ### Коротко
 ```bash
-./scripts/deploy.sh           # фронт + бэк
-./scripts/deploy.sh front     # только фронт (local build → scp → swap)
-./scripts/deploy.sh back      # только бэк (git pull + systemctl restart)
+./scripts/deploy.sh           # только фронт (local build → scp → swap)
+./scripts/deploy.sh front     # то же
+./scripts/deploy.sh back      # отказывается: бэкенд выкладывается вручную (docs/PROJECT-STATE-AND-AUDIT.md §3)
 ```
 
 ### Серверная топология

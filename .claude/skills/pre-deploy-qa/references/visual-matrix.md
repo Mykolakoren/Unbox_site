@@ -45,14 +45,6 @@ Expected: Grid House renders by default (no ?design=grid needed)
 Check via snapshot: look for GH-specific elements like mono-spaced labels
 ```
 
-### Legacy Fallback Check
-```
-Navigate: http://localhost:5175/?design=off
-Expected: Classic Tailwind variant renders
-Check: elements should differ from GH variant (e.g., rounded-2xl cards vs. sharp borders)
-Navigate back: http://localhost:5175/?design=grid → should restore GH
-```
-
 ---
 
 ## Viewport Matrix
